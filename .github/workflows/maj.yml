@@ -1,0 +1,64 @@
+# Chaque lundi : met à jour les composants, contrôle les failles, teste, puis publie une version signée si quelque chose a changé.
+name: Mise à jour hebdomadaire
+on:
+  schedule: [{ cron: "17 4 * * 1" }]
+  workflow_dispatch: { inputs: { force: { description: "Publier même sans nouveau composant", type: boolean, default: false } } }
+permissions: { contents: read }
+concurrency: maj
+jobs:
+  # GitHub suspend les tâches planifiées après 60 jours sans activité : ce rappel les maintient.
+  maintenir:
+    runs-on: ubuntu-latest
+    permissions: { actions: write }
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/maj.yml/enable"
+        env: { GH_TOKEN: "${{ github.token }}" }
+  preparer:
+    runs-on: macos-latest
+    outputs: { change: "${{ steps.v.outputs.change }}", version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - id: v
+        run: npm run maj -- --verifier ${{ inputs.force && '--forcer' || '' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: versions, path: "package.json\npackage-lock.json\nnouveautes.txt" }
+  fabriquer:
+    needs: preparer
+    if: needs.preparer.outputs.change == 'true'
+    strategy: { matrix: { include: [{ os: macos-latest, cible: --mac }, { os: windows-latest, cible: --win }] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: versions }
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder ${{ matrix.cible }} --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "app-${{ matrix.os }}", path: "dist/*.dmg\ndist/*.zip\ndist/*.exe" }
+  publier:
+    needs: [preparer, fabriquer]
+    runs-on: macos-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: versions }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: app-*, path: dist, merge-multiple: true }
+      - run: npm run maj -- --signer
+        env: { CLE_MAJ: "${{ secrets.CLE_MAJ }}" }
+      - run: |
+          git config user.name "mise-a-jour" && git config user.email "actions@users.noreply.github.com"
+          git add package.json package-lock.json nouveautes.txt && git diff --cached --quiet || git commit -m "Version $V"
+          git push
+          gh release create "v$V" dist/*.dmg dist/*.zip dist/*.exe dist/maj.json dist/maj.json.sig --title "Atelier PDF $V" --notes-file nouveautes.txt --target "$(git rev-parse HEAD)"
+        env: { V: "${{ needs.preparer.outputs.version }}", GH_TOKEN: "${{ github.token }}" }

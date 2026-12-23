@@ -1,0 +1,9 @@
+// Nouvelles options 1.6 (lot et web) : créer un PDF depuis Office, convertir, lot, signets, liens, recadrage, tampon, pièces jointes, caviardage par recherche, nettoyage.
+import {start} from "./lib.mjs"; import fs from "fs";
+const {e,w,W,shot,cmd,dlg,toasts,drag,end,SP}=await start("n3"), app=process.argv[2], IN=SP+"/in", O=SP+"/e", fix=app+"/test/fixtures/"; const pages=()=>w.$$eval(".page",a=>a.length), sub=async()=>{await w.click("#dlg button.primary");await W(900)};
+await W(500);
+await dlg({open:[fix+"contrat-1.pdf",IN+"/diapos.pptx",IN+"/liste.csv",IN+"/note.rtf",IN+"/logo.png"]});let k=0;await e.evaluate(({dialog},[a,b])=>{let k=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:k++?b:a})},[[fix+"contrat-1.pdf",IN+"/diapos.pptx",IN+"/liste.csv",IN+"/note.rtf",IN+"/logo.png"],[O+"/lot"]]);await cmd("batch",500);await w.selectOption('#dlg select[aria-label="Format"]',"pdf");await shot("n11");await w.click("#dlg button.primary");await W(5000);await toasts("lot");console.log(fs.readdirSync(O+"/lot"));
+// site local : la page web est chargée, ses scripts s'exécutent, le PDF contient le texte
+const http=await import("http"),srv=http.createServer((q,r)=>{r.setHeader("content-type","text/html");r.end("<title>Ma page</title><h1>Bonjour</h1><script>document.body.append('AJOUT PAR SCRIPT')</script>")}).listen(0,"127.0.0.1");await new Promise(r=>srv.on("listening",r));
+await cmd("from-web",300);await w.fill("#dlg input","pas une adresse");await sub();console.log("adresse fausse:",await w.textContent("#dlg .err"));await w.fill("#dlg input",`http://127.0.0.1:${srv.address().port}/`);await sub();await W(1500);console.log("web",(await w.$$eval(".tab span",a=>a.map(x=>x.textContent))).at(-1));await shot("n12");srv.close();
+await cmd("merge",400);await shot("n13");await w.keyboard.press("Escape");await W(200);await end();

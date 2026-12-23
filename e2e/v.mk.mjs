@@ -1,0 +1,4 @@
+import {pathToFileURL as u} from "url";const [A,SP]=process.argv.slice(2);const api=(await import(u(A+"/src/engine.mjs"))).default;
+const {id}=api.open({file:SP+"/doc.pdf"});const ed=(t,o)=>{const l=api.lines({id,page:0}).find(x=>x.text.includes(t));api.editLine({id,page:0,index:l.index,original:l.text,text:l.text,...o})};
+ed("Facture",{text:"Facture n° 2026-042"});ed("pour vérifier",{text:"pour contrôler la qualité du rendu après une"});ed("Article",{bold:true,color:"#1144cc"});api.addAnnot({id,page:0,type:"Square",rect:[350,330,450,390]});api.insertBlank({id,at:1});api.save({id,file:SP+"/v2.pdf"});
+api.setSecurity({id,user:"abc"});api.save({id,file:SP+"/v2p.pdf"});

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Atelier PDF</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="tabs" role="tablist" aria-label="Documents ouverts"></div>
+<header id="bar" hidden></header>
+<div id="props" hidden></div>
+<main id="work" hidden>
+  <aside id="side">
+    <div class="sidehead"><button data-side="pages" class="on">Pages</button><button data-side="outline">Signets</button></div>
+    <div id="thumbs" tabindex="0" aria-label="Miniatures des pages"></div>
+    <div id="outline" hidden></div>
+    <div id="sidetools"></div>
+  </aside>
+  <section id="viewer" tabindex="0" aria-label="Document"><div id="pages"></div></section>
+  <div id="find" hidden><input id="findtext" type="search" placeholder="Rechercher dans le document" aria-label="Rechercher"><span id="findcount"></span><button id="findprev" title="Précédent" aria-label="Résultat précédent">‹</button><button id="findnext" title="Suivant" aria-label="Résultat suivant">›</button><button id="findclose" title="Fermer" aria-label="Fermer la recherche">×</button></div>
+</main>
+<section id="home"></section>
+<footer id="status" hidden></footer>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="cmp" aria-label="Comparaison de documents"></dialog>
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body></html>

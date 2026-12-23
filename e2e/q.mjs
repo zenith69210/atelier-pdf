@@ -1,0 +1,3 @@
+import {start} from "./lib.mjs"; const {w,W,shot,cmd,toasts,open,end,SP}=await start("q"+(process.argv[4]?"p":""));
+await open(SP+"/fo/pac.pdf");await w.click('[data-t=edit]');await W(400);await w.locator(".ln").first().click();await W(600);console.log("barre:",(await w.innerText("#props")).replace(/\n/g," | "));
+await w.click("#props .tip");await w.waitForFunction(()=>!document.querySelector("#props .tip"),null,{timeout:25000});await w.fill("input.inline","Menu été : 45 € brunch");await w.keyboard.press("Enter");await W(900);await toasts("avertissements");await shot("q1");await end();

@@ -1,0 +1,10 @@
+import {start} from "./lib.mjs"; const {w,W,shot,cmd,dlg,toasts,P,drag,open,end,SP}=await start("a");
+await open(SP+"/doc.pdf");
+await w.click('[data-t=text]');await w.mouse.click(...await P(60,300));await w.keyboard.type("Texte ajouté");await w.mouse.click(...await P(400,250));await W(600);
+const n0=await w.locator(".box").count();
+await w.click('[data-t=Square]');await drag([400,200],[500,260]);await w.click('[data-t=arrow]');await drag([400,300],[520,340]);await w.click('[data-t=Ink]');await drag([300,220],[380,260]);
+await w.click('[data-t=sign]');await w.fill('dialog input','Jean Dupont');await w.click('dialog button[type=submit]');await W(200);await w.mouse.click(...await P(430,120));await W(600);
+const s=await w.locator(".box.sel").boundingBox();await w.mouse.move(s.x+s.width/2,s.y+s.height/2);await w.mouse.down();await w.mouse.move(s.x+s.width/2+60,s.y+s.height/2+40,{steps:5});await w.mouse.up();await W(500);const s2=await w.locator(".box.sel").boundingBox();console.log("signature déplacée",s2.x-s.x,s2.y-s.y,"boîtes",n0,await w.locator(".box").count());
+await w.click('[data-t=redact]');await drag([30,30],[245,60]);await dlg({msg:0});await cmd("apply-redact",600);await shot("a1");await toasts("caviardage");
+await w.click('[data-t=select]');await drag([35,103],[200,103]);console.log("sélection",await w.locator(".q").count());
+await end();

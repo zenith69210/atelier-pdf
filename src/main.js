@@ -1,0 +1,263 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, utilityProcess } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const os = require("node:os");
+const { execFile, execFileSync, spawn } = require("node:child_process");
+const updater = require("./update.js"), UPDATE = require("./update.json");
+const { OFFICE, LEGACY, HTML, officeToPdf, htmlToPdf, webToPdf } = require("./print.js");
+
+const mac = process.platform === "darwin";
+const OPEN_EXT = ["pdf", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", ...OFFICE, ...(process.platform === "darwin" ? LEGACY : []), "epub", "xps", "cbz", "svg", "txt", ...HTML];
+const IMG_EXT = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"];
+let win = null, ready = false, closing = false, engine = null, seq = 0;
+const waiting = new Map(), pendingFiles = [];
+
+if (process.env.ATELIER_USERDATA) app.setPath("userData", process.env.ATELIER_USERDATA);
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// ---- polices libres : téléchargées sur demande explicite
+const fontDir = () => path.join(app.getPath("userData"), "polices");
+let catalog = null;
+const fontCatalog = () => (catalog ??= JSON.parse(fs.readFileSync(path.join(__dirname, "fonts-catalog.json"), "utf8")));
+async function get(url, host) {
+  if (new URL(url).origin !== "https://" + host) throw new Error("adresse inattendue");
+  // Un agent neutre fait renvoyer des fichiers .ttf, les seuls intégrables ici.
+  const r = await net.fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, credentials: "omit", signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error("réponse " + r.status);
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.length > 40e6) throw new Error("fichier trop volumineux");
+  return b;
+}
+async function installFont({ name }) {
+  const entry = fontCatalog().find((f) => f[0] === name);
+  if (!entry || !/^[\w ]+$/.test(name)) return { ok: false, user: true, error: "Police inconnue du catalogue." };
+  // Normal, gras, italique et gras italique, ou la graisse la plus proche si elle manque.
+  const has = entry[2], near = (w, i) => has.filter((x) => x.endsWith("i") === i).sort((a, b) => Math.abs(parseInt(a) - w) - Math.abs(parseInt(b) - w))[0];
+  const want = [...new Set([near(400, false), near(700, false), near(400, true), near(700, true)].filter(Boolean))];
+  const axis = want.map((x) => [x.endsWith("i") ? 1 : 0, parseInt(x)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const tmp = path.join(fontDir(), ".tmp-" + process.pid + "-" + Date.now()), dest = path.join(fontDir(), name);
+  try {
+    const css = (await get(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(name).replaceAll("%20", "+")}:ital,wght@${axis.map((a) => a.join(",")).join(";")}`, "fonts.googleapis.com")).toString("utf8");
+    const faces = [...css.matchAll(/font-style:\s*(\w+);\s*font-weight:\s*(\d+);[^}]*?url\((https:[^)]+\.ttf)\)/g)];
+    if (!faces.length) throw new Error("aucun fichier utilisable");
+    fs.mkdirSync(tmp, { recursive: true });
+    await Promise.all(faces.map(async ([, style, weight, url]) => {
+      const file = path.join(tmp, weight + (style === "italic" ? "i" : "") + ".ttf");
+      fs.writeFileSync(file, await get(url, "fonts.gstatic.com"));
+      const c = await call("checkFont", { file });
+      if (!c.ok || !c.value) throw new Error("fichier de police illisible");
+    }));
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(tmp, dest);
+    await call("fonts", { refresh: true });
+    return { ok: true, value: name };
+  } catch (e) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const off = /ERR_INTERNET|ERR_NAME|ERR_NETWORK|ERR_PROXY|ERR_CONNECTION|fetch failed|timeout|abort/i.test(e.message);
+    return { ok: false, user: true, error: off ? "Téléchargement impossible. Vérifiez votre connexion Internet et réessayez." : `La police « ${name} » n'a pas pu être téléchargée (${e.message}).` };
+  }
+}
+
+// ---- moteur
+function startEngine() {
+  engine = utilityProcess.fork(path.join(__dirname, "worker.mjs"), [], { serviceName: "Moteur PDF", env: { ...process.env, ATELIER_FONTS: fontDir() } });
+  engine.on("message", ({ n, ...r }) => { waiting.get(n)?.(r); waiting.delete(n); });
+  engine.on("exit", () => {
+    for (const done of waiting.values()) done({ ok: false, user: true, error: "Le moteur PDF s'est arrêté. Rouvrez vos documents." });
+    waiting.clear();
+    if (!closing) { startEngine(); win?.webContents.send("engine-restarted"); }
+  });
+}
+const call = (fn, args) => new Promise((done) => { const n = ++seq; waiting.set(n, done); engine.postMessage({ n, fn, args }); });
+ipcMain.handle("api", (_e, fn, args) => api(fn, args));
+
+// ---- fichiers Office et HTML : convertis en PDF avant d'être ouverts, insérés ou assemblés
+const extOf = (f) => path.extname(f).slice(1).toLowerCase();
+const needsPrint = (f) => typeof f === "string" && [...OFFICE, ...LEGACY, ...HTML].includes(extOf(f));
+const TEMP = () => fs.mkdtempSync(path.join(os.tmpdir(), "atelier-conv-"));
+async function toPdf(file, out) {
+  const ext = extOf(file); if (HTML.includes(ext)) return htmlToPdf(file, out);
+  if (!LEGACY.includes(ext)) return officeToPdf(file, out, call);
+  if (!mac) return { ok: false, user: true, error: `« ${path.basename(file)} » est dans un ancien format. Enregistrez-le en .docx, puis réessayez.` };
+  const mid = path.join(path.dirname(out), "ancien.docx");
+  try { await new Promise((ok, no) => execFile("/usr/bin/textutil", ["-convert", "docx", "-output", mid, "--", file], { timeout: 60000 }, (e) => (e ? no(e) : ok()))); } catch { return { ok: false, user: true, error: `« ${path.basename(file)} » n'a pas pu être lu.` }; }
+  return officeToPdf(mid, out, call, file);
+}
+async function convertFirst(files) {
+  const warn = {};
+  for (const f of new Set(files.filter(needsPrint))) {
+    const dir = TEMP(); let r;
+    try { const out = path.join(dir, "out.pdf"); r = await toPdf(f, out); if (r.ok) { await call("useConverted", { file: f, pdf: out }); for (const k in r.value.warn) warn[k] = (warn[k] || 0) + r.value.warn[k]; } } catch (e) { r = { ok: false, user: true, error: e.code === "ENOENT" ? `« ${path.basename(f)} » est introuvable.` : `« ${path.basename(f)} » n'a pas pu être converti (${e.message}).` }; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    if (!r.ok) return r;
+  }
+  return { ok: true, warn };
+}
+async function api(fn, args) {
+  const files = ["open", "probe", "insertFile", "batchOne"].includes(fn) ? [args?.file] : fn === "merge" ? (args?.items || []).map((i) => i.file) : [], list = files.filter(needsPrint);
+  if (!list.length) return call(fn, args);
+  const c = await convertFirst(list); if (!c.ok) return c;
+  const r = await call(fn, args); for (const f of list) await call("useConverted", { file: f });
+  if (r.ok && r.value && typeof r.value === "object" && Object.keys(c.warn).length) r.value.warn = c.warn;
+  return r;
+}
+
+// ---- mises à jour et surveillance des failles : une fois par jour au plus, désactivable
+const stateFile = () => path.join(app.getPath("userData"), "maj.json");
+const state = () => { try { return { auto: true, ...JSON.parse(fs.readFileSync(stateFile(), "utf8")) }; } catch { return { auto: true }; } };
+const setState = (o) => { const s = { ...state(), ...o }; fs.mkdirSync(app.getPath("userData"), { recursive: true }); fs.writeFileSync(stateFile(), JSON.stringify(s)); return s; };
+const target = `${{ darwin: "mac", win32: "windows" }[process.platform] || process.platform}-${process.arch}`, fetchNet = (u, o) => net.fetch(u, o);
+const bundle = () => { const m = /^(.*\.app)\/Contents\/MacOS\//.exec(app.getPath("exe")); return m?.[1]; };
+/** Composants réellement livrés avec l'application, dépendances indirectes comprises. */
+function components() {
+  const root = path.join(__dirname, ".."), out = new Map(), read = (d) => JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8"));
+  const walk = (names, from) => { for (const n of names) { const dir = [path.join(from, "node_modules", n), path.join(root, "node_modules", n)].find((d) => fs.existsSync(path.join(d, "package.json"))); if (!dir) continue; const p = read(dir), k = p.name + "@" + p.version; if (out.has(k)) continue; out.set(k, { name: p.name, version: p.version }); walk(Object.keys(p.dependencies || {}), dir); } };
+  walk(Object.keys(read(root).dependencies), root); return [{ name: "electron", version: process.versions.electron }, ...out.values()];
+}
+let found = null, checking = null;
+const checkAll = () => (checking ??= (async () => {
+  const errors = [], s = { last: Date.now() };
+  try { found = await updater.check({ ...UPDATE, version: app.getVersion(), target, fetch: fetchNet }); if (UPDATE.feed) s.lastUpdate = Date.now(); } catch (e) { found = null; errors.push("Mise à jour : " + (/ERR_|fetch|abort|timeout/i.test(e.message) ? "serveur injoignable" : e.message)); }
+  try { s.audit = await updater.audit({ components: components(), fetch: fetchNet }); s.lastAudit = Date.now(); s.auditOf = app.getVersion(); } catch (e) { errors.push("Contrôle des failles : " + (/ERR_|fetch|abort|timeout/i.test(e.message) ? "service injoignable" : e.message)); }
+  setState(s); return status(errors);
+})().finally(() => { checking = null; }));
+function status(errors = []) {
+  const s = state(); return { version: app.getVersion(), auto: s.auto, feed: !!UPDATE.feed, last: s.last, lastUpdate: s.lastUpdate, lastAudit: s.auditOf === app.getVersion() ? s.lastAudit : null, audit: s.auditOf === app.getVersion() ? s.audit : null, components: components(), update: found && { version: found.version, notes: found.notes, security: found.security, size: found.file.size }, errors };
+}
+function daily() {
+  const go = async () => { const s = state(); if (!s.auto || Date.now() - (s.last || 0) < 20 * 3600e3) return; const r = await checkAll(); if (r.update || r.audit?.some((c) => c.state === "faille")) win?.webContents.send("security", r); };
+  setTimeout(() => go().catch(() => {}), 6000); setInterval(() => go().catch(() => {}), 3600e3).unref();
+}
+async function installUpdate() {
+  if (!found) return { ok: false, error: "Aucune mise à jour à installer." }; if (!app.isPackaged) return { ok: false, error: "L'application est lancée depuis ses sources." };
+  try {
+    const dir = path.join(app.getPath("userData"), "telechargement"), f = await updater.download({ ...UPDATE, update: found, dir, fetch: fetchNet, onProgress: (n) => win?.webContents.send("update-progress", n / found.file.size) });
+    if (mac) { updater.swapMac({ zip: f, bundle: bundle(), version: found.version, run: (c, a) => execFileSync(c, a, { timeout: 300000 }) }); fs.rmSync(dir, { recursive: true, force: true }); app.relaunch(); }
+    else spawn(f, ["/S", "--updated", "--force-run"], { detached: true, stdio: "ignore" }).unref();
+    closing = true; setTimeout(() => { win?.destroy(); app.quit(); }, 300); return { ok: true };
+  } catch (e) { return { ok: false, error: `La mise à jour n'a pas été installée : ${/ERR_|fetch failed|abort|timeout/i.test(e.message) ? "téléchargement interrompu" : e.message}` }; }
+}
+
+// ---- fichiers récents
+const recentFile = () => path.join(app.getPath("userData"), "recents.json");
+function recents() { try { return JSON.parse(fs.readFileSync(recentFile(), "utf8")).filter((f) => fs.existsSync(f)); } catch { return []; } }
+function addRecent(f) {
+  fs.mkdirSync(app.getPath("userData"), { recursive: true });
+  fs.writeFileSync(recentFile(), JSON.stringify([f, ...recents().filter((x) => x !== f)].slice(0, 12)));
+}
+
+// ---- reconnaissance de texte : processus lancé à la demande, arrêté à la fin ou sur annulation
+let ocr = null;
+function ocrRun(msg) {
+  ocr ??= utilityProcess.fork(path.join(__dirname, "ocr.mjs"), [], { serviceName: "Reconnaissance de texte" });
+  const p = ocr;
+  return new Promise((done) => {
+    const end = (r) => { p.off("message", end); p.off("exit", dead); done(r); };
+    const dead = () => { if (ocr === p) ocr = null; end({ ok: false, user: true, error: "La reconnaissance de texte s'est arrêtée." }); };
+    p.on("message", end); p.on("exit", dead);
+    p.postMessage(msg);
+  });
+}
+
+const host = {
+  async ocrPage({ id, page, langs }) {
+    const r = await call("ocrImage", { id, page });
+    return r.ok ? ocrRun({ png: r.value, langs }) : r;
+  },
+  ocrStop: () => { ocr?.kill(); ocr = null; },
+  recents, addRecent, fontCatalog, installFont, checkUpdates: checkAll, installUpdate, updateStatus: () => status(), setAuto: ({ auto }) => { setState({ auto: !!auto }); },
+  clearRecents: () => fs.rmSync(recentFile(), { force: true }),
+  ready: () => { ready = true; flushFiles(); },
+  async pickFiles({ images, certs, office, any, multi = true, title } = {}) {
+    const r = await dialog.showOpenDialog(win, {
+      title, properties: multi ? ["openFile", "multiSelections"] : ["openFile"],
+      filters: any ? [] : office ? [{ name: "Documents et images", extensions: OPEN_EXT.filter((e) => e !== "pdf") }] : certs ? [{ name: "Certificats", extensions: ["p12", "pfx"] }] : images ? [{ name: "Images", extensions: IMG_EXT }] : [{ name: "Documents", extensions: OPEN_EXT }, { name: "PDF", extensions: ["pdf"] }],
+    });
+    return r.canceled ? [] : r.filePaths;
+  },
+  async pickDir({ title } = {}) {
+    const r = await dialog.showOpenDialog(win, { title, properties: ["openDirectory", "createDirectory"] });
+    return r.canceled ? null : r.filePaths[0];
+  },
+  async pickSave({ name, ext = "pdf" }) {
+    const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+    return r.canceled ? null : r.filePath;
+  },
+  async ask({ message, detail, buttons, type = "question" }) {
+    return (await dialog.showMessageBox(win, { type, message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true })).response;
+  },
+  async webToPdf({ url }) {
+    const dir = TEMP(); try { const out = path.join(dir, "web.pdf"), r = await webToPdf(url, out); return r.ok ? await call("openNew", { file: out, name: r.value.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 80) + ".pdf" }) : r; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+  reveal: (f) => shell.showItemInFolder(f),
+  copy: (text) => require("electron").clipboard.writeText(text),
+  title: ({ name, dirty, file }) => {
+    win.setTitle(name ? `${name}${dirty && !mac ? " •" : ""} - Atelier PDF` : "Atelier PDF");
+    if (mac) { win.setDocumentEdited(!!dirty); win.setRepresentedFilename(file || ""); }
+  },
+  quit: () => { closing = true; win.destroy(); app.quit(); },
+  // Impression : chaque page est rendue en image haute définition puis envoyée au dialogue du système.
+  async print({ id }) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-print-"));
+    const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+    try {
+      const info = (await call("info", { id })).value;
+      const r = await call("exportImages", { id, dir, format: "jpg", dpi: 200, base: "p", printing: true });
+      if (!r.ok) return r;
+      const land = info.pages[0].w > info.pages[0].h;
+      fs.writeFileSync(path.join(dir, "p.html"), `<!doctype html><style>@page{margin:0}body{margin:0}div{height:100vh;display:flex;align-items:center;justify-content:center;break-after:page;overflow:hidden}div:last-child{break-after:auto}img{max-width:100%;max-height:100%}</style>` +
+        r.value.files.map((f) => `<div><img src="${encodeURIComponent(path.basename(f))}"></div>`).join(""));
+      await w.loadFile(path.join(dir, "p.html"));
+      return await new Promise((done) => w.webContents.print({ landscape: land, margins: { marginType: "none" } }, (ok, why) =>
+        done(ok || /cancel/i.test(why) ? { ok: true } : { ok: false, user: true, error: "Impression impossible : " + why })));
+    } finally { w.destroy(); fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+};
+for (const k in host) ipcMain.handle("host:" + k, (_e, a) => host[k](a));
+
+// ---- ouverture depuis le Finder / l'Explorateur
+const fromArgs = (argv) => argv.slice(1).filter((a) => !a.startsWith("-") && OPEN_EXT.includes(path.extname(a).slice(1).toLowerCase()) && fs.existsSync(a)).map((a) => path.resolve(a));
+function openFiles(files) { pendingFiles.push(...files); flushFiles(); }
+function flushFiles() { if (ready && win && pendingFiles.length) win.webContents.send("open-files", pendingFiles.splice(0)); }
+app.on("open-file", (e, f) => { e.preventDefault(); openFiles([f]); });
+app.on("second-instance", (_e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } openFiles(fromArgs(argv)); });
+
+// ---- menus
+const cmd = (label, id, accelerator, extra) => ({ label, accelerator, click: () => win?.webContents.send("command", id), ...extra });
+const sep = { type: "separator" };
+function buildMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{ label: "Atelier PDF", submenu: [{ role: "about", label: "À propos d'Atelier PDF" }, cmd("Mises à jour et sécurité…", "updates"), sep, { role: "hide", label: "Masquer" }, { role: "hideOthers", label: "Masquer les autres" }, { role: "unhide", label: "Tout afficher" }, sep, { role: "quit", label: "Quitter" }] }] : []),
+    { label: "Fichier", submenu: [
+      cmd("Nouveau document vierge", "new", "CmdOrCtrl+N"), cmd("Ouvrir…", "open", "CmdOrCtrl+O"), { label: "Créer un PDF", submenu: [cmd("Depuis Word, Excel, PowerPoint…", "to-pdf"), cmd("Depuis des images (un seul PDF)…", "from-images"), cmd("Depuis une page web…", "from-web")] }, { label: "Convertir le PDF", submenu: [cmd("En Word…", "export-word"), cmd("En Excel…", "export-excel"), cmd("En PowerPoint…", "export-ppt"), cmd("En images…", "export-images"), cmd("En texte…", "export-text"), sep, cmd("Extraire les images…", "extract-images"), cmd("Exporter les données du formulaire…", "export-form")] }, cmd("Convertir plusieurs fichiers…", "batch"), cmd("Assembler des fichiers…", "merge", "CmdOrCtrl+Shift+M"), sep,
+      cmd("Enregistrer", "save", "CmdOrCtrl+S"), cmd("Enregistrer sous…", "save-as", "CmdOrCtrl+Shift+S"), cmd("Enregistrer une copie allégée…", "compress"), sep,
+      cmd("Plusieurs pages par feuille, livret…", "nup"), cmd("Imprimer…", "print", "CmdOrCtrl+P"), sep, cmd("Fermer le document", "close", "CmdOrCtrl+W"),
+      ...(mac ? [] : [sep, { role: "quit", label: "Quitter" }]) ] },
+    { label: "Édition", submenu: [
+      cmd("Annuler", "undo", "CmdOrCtrl+Z"), cmd("Rétablir", "redo", mac ? "Cmd+Shift+Z" : "Ctrl+Y"), sep,
+      { role: "cut", label: "Couper" }, cmd("Copier", "copy", "CmdOrCtrl+C"), { role: "paste", label: "Coller" }, cmd("Tout sélectionner", "select-all", "CmdOrCtrl+A"), sep, cmd("Rechercher…", "find", "CmdOrCtrl+F") ] },
+    { label: "Pages", submenu: [
+      cmd("Insérer une page vierge", "insert-blank"), cmd("Insérer un fichier…", "insert-file"), cmd("Dupliquer", "duplicate"), cmd("Extraire…", "extract"), cmd("Diviser le document…", "split"), sep,
+      cmd("Pivoter à droite", "rotate-right", "CmdOrCtrl+R"), cmd("Pivoter à gauche", "rotate-left", "CmdOrCtrl+Shift+R"), sep, cmd("Recadrer à la souris", "crop"), cmd("Recadrer selon des marges…", "crop-margins"), cmd("Annuler tous les recadrages", "crop-reset"), sep, cmd("Supprimer les pages sélectionnées", "delete-pages") ] },
+    { label: "Document", submenu: [
+      cmd("Reconnaître le texte (OCR)…", "ocr"), cmd("Comparer deux documents…", "compare"), sep, cmd("Numéros de page, en-tête, pied de page…", "header-footer"), cmd("Filigrane…", "watermark"), cmd("Tampon", "stamp"), cmd("Lien", "link"), cmd("Ajouter un signet…", "add-bookmark"), cmd("Créer les signets d'après les titres", "auto-bookmarks"), cmd("Pièces jointes…", "attachments"), sep, cmd("Rechercher et caviarder…", "find-redact"), cmd("Appliquer le caviardage…", "apply-redact"), cmd("Aplatir annotations et formulaires…", "flatten"), sep,
+      cmd("Signer avec un certificat…", "cert"), cmd("Vérifier les signatures…", "signatures"), cmd("Créer un certificat personnel…", "create-cert"), sep, cmd("Protéger par mot de passe…", "security"), cmd("Déverrouiller…", "unlock"), cmd("Supprimer les informations cachées…", "clean"), cmd("Propriétés…", "meta") ] },
+    { label: "Affichage", submenu: [cmd("Zoom avant", "zoom-in", "CmdOrCtrl+Plus"), cmd("Zoom arrière", "zoom-out", "CmdOrCtrl+-"), cmd("Taille réelle", "zoom-100", "CmdOrCtrl+1"), cmd("Ajuster à la largeur", "zoom-fit", "CmdOrCtrl+0"), sep, { role: "togglefullscreen", label: "Plein écran" }] },
+    ...(mac ? [{ role: "windowMenu", label: "Fenêtre" }] : [{ label: "Aide", submenu: [cmd("Mises à jour et sécurité…", "updates"), { role: "about", label: "À propos d'Atelier PDF" }] }]),
+  ]));
+}
+
+function createWindow() {
+  ready = false;
+  win = new BrowserWindow({
+    width: 1360, height: 900, minWidth: 900, minHeight: 600, title: "Atelier PDF", backgroundColor: "#eceef1", show: !process.env.ATELIER_HIDDEN,
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.on("close", (e) => { if (!closing) { e.preventDefault(); win.webContents.send("command", "quit"); } });
+  win.on("closed", () => { win = null; });
+  win.loadFile(path.join(__dirname, "ui", "index.html"));
+}
+
+app.whenReady().then(() => { session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false)); session.defaultSession.setPermissionCheckHandler(() => false); if (mac && app.isPackaged) updater.leftovers(bundle()); daily(); startEngine(); buildMenu(); pendingFiles.push(...fromArgs(process.argv)); createWindow(); });
+app.on("window-all-closed", () => { closing = true; app.quit(); });

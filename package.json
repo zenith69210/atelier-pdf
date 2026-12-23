@@ -1,0 +1,93 @@
+{
+  "name": "atelier-pdf",
+  "productName": "Atelier PDF",
+  "version": "1.6.0",
+  "description": "Créer, modifier et assembler des documents PDF",
+  "main": "src/main.js",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "build:mac": "electron-builder --mac",
+    "build:win": "electron-builder --win",
+    "maj": "node outils/maj.mjs"
+  },
+  "dependencies": {
+    "mupdf": "^1.28.6",
+    "node-forge": "^1.4.5",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Atelier PDF",
+  "build": {
+    "appId": "local.atelier.pdf",
+    "productName": "Atelier PDF",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE.txt",
+      "!node_modules/mupdf/dist/*.br"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "fr",
+      "en"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "Document PDF",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "hardenedRuntime": false,
+      "artifactName": "Atelier-PDF-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Atelier-PDF-${version}-windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "installerLanguages": [
+        "fr_FR"
+      ],
+      "language": "1036"
+    }
+  }
+}

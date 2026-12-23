@@ -1,0 +1,9 @@
+// Vraie mise à jour : une ancienne application installée se remplace par la nouvelle, servie en local. Argument 4 : l'ancienne application.
+import {start} from "./lib.mjs";import fs from "fs";import http from "http";import {execFileSync} from "child_process";
+const app=process.argv[2],bin=process.argv[4],apps=bin.split("/Atelier PDF.app")[0],plist=()=>execFileSync("/usr/bin/plutil",["-extract","CFBundleShortVersionString","raw",apps+"/Atelier PDF.app/Contents/Info.plist"]).toString().trim();let sabote=true;
+const srv=http.createServer((q,r)=>{const f=app+"/dist"+q.url;if(!fs.existsSync(f)){r.statusCode=404;return r.end()}const b=fs.readFileSync(f);if(sabote&&q.url.endsWith(".zip"))b[5000]^=1;r.end(b)}).listen(47811,"127.0.0.1");
+const {e,w,W,shot,cmd,SP}=await start("u");const txt=()=>w.$$eval("#dlg .sigrow",a=>a.map(x=>x.innerText.replace(/\n/g," | ")));
+await W(500);console.log("avant",plist());await cmd("updates",500);await shot("u0");await w.click('#dlg button:has-text("Vérifier maintenant")');await w.waitForSelector('#dlg button:has-text("Installer")',{timeout:25000});await W(300);console.log(await txt());await shot("u1");
+await w.click('#dlg button:has-text("Installer")');await w.waitForSelector('#dlg .sigrow:has-text("pas été installée")',{timeout:60000});console.log("fichier altéré :",(await txt()).at(-1),"| version",plist());
+sabote=false;await w.click('#dlg button:has-text("Installer")');for(let i=0;i<60&&plist()==="1.5.9";i++)await new Promise(r=>setTimeout(r,500));console.log("après",plist());await new Promise(r=>setTimeout(r,6000));
+let pids="";try{pids=execFileSync("/usr/bin/pgrep",["-f",apps+"/Atelier PDF.app/Contents/MacOS/"]).toString().trim()}catch{}console.log("relancée :",pids!=="","| dossier :",fs.readdirSync(apps),"| reste téléchargement :",fs.existsSync(SP+"/ud-u/telechargement"));for(const p of pids.split("\n").filter(Boolean))process.kill(+p);srv.close();process.exit(0);
