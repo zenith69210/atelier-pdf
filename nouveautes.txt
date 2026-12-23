@@ -1,1 +1,1 @@
-Fenêtre d'impression complète avec aperçu : recto verso, choix des pages, noir et blanc, plusieurs pages par feuille, livret, affiche. Clic droit sur un fichier Word, Excel, PowerPoint ou une image pour le convertir en PDF.
+Fenêtre d'impression complète avec aperçu : recto verso, choix des pages, noir et blanc, plusieurs pages par feuille, livret, affiche. Clic droit sur un fichier Word, Excel, PowerPoint ou une image pour le convertir en PDF. Correction : la conversion de documents pouvait échouer sous Windows.

@@ -4,7 +4,7 @@ const { BrowserWindow, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { pathToFileURL } = require("node:url");
+const { fileURLToPath } = require("node:url");
 
 const OFFICE = ["docx", "docm", "dotx", "xlsx", "xlsm", "xltx", "csv", "tsv", "pptx", "pptm", "ppsx", "potx"];
 const LEGACY = ["doc", "rtf", "odt"]; // repris par l'outil de conversion fourni avec macOS
@@ -13,6 +13,8 @@ const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'no
 const BASE = `html,body{margin:0;padding:0;background:none}body{print-color-adjust:exact;-webkit-print-color-adjust:exact;orphans:2;widows:2;font-kerning:none}h1,h2,h3,h4,h5,h6{font-weight:normal}i{font-style:inherit}a{color:inherit;text-decoration:none}table{border-collapse:collapse;table-layout:fixed;border-spacing:0}td{overflow-wrap:break-word}thead{display:table-header-group}.p{position:relative;overflow-wrap:break-word}.lb,.tb{display:inline-block;text-indent:0;white-space:pre}.s{display:flow-root}.pb{break-after:page;height:0}.cb{break-after:column;height:0}.s:not([style]) .cb{break-after:page}.x td{overflow:hidden;white-space:nowrap;vertical-align:bottom;padding:0 1.5pt;line-height:1.2}.x tr{break-inside:avoid}`;
 
 let seq = 0;
+/** L'adresse désigne-t-elle un fichier de ce dossier ? Compare les chemins : l'écriture d'une adresse varie (« ~ », majuscules). */
+const inside = (dir) => (u) => { if (!u.startsWith("file:")) return false; try { const r = path.relative(dir, fileURLToPath(u)); return !!r && !/^\.\.([\\/]|$)/.test(r) && !path.isAbsolute(r); } catch { return false; } };
 function isolated(allow, web) {
   const s = session.fromPartition("conversion-" + ++seq); // en mémoire seulement
   s.setPermissionRequestHandler((_w, _p, done) => done(false)); s.setPermissionCheckHandler(() => false);
@@ -51,7 +53,7 @@ async function settle(tab) {
 /** Convertit un fichier Office en PDF dans `out`. `call` interroge le moteur. */
 async function officeToPdf(file, out, call, label) {
   const r = await call("officeHtml", { file, name: label }); if (!r.ok) return r; const d = r.value;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-conv-")), root = pathToFileURL(dir).href, w = isolated((u) => u.startsWith(root) || u.startsWith("data:"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-conv-")), own = inside(dir), w = isolated((u) => own(u) || u.startsWith("data:"));
   const page = async (name, css, body) => { const f = path.join(dir, name); fs.writeFileSync(f, `<!doctype html><html lang="${d.lang}"><head><meta charset="utf-8">${CSP}<title></title><style>${d.css}${BASE}${css}</style></head><body>${body}</body></html>`); await w.loadFile(f); return w.webContents.executeJavaScript(`(${settle})(${d.tab || 36})`); };
   try {
     const parts = [];
@@ -80,7 +82,7 @@ async function officeToPdf(file, out, call, label) {
 
 /** Fichier HTML local : sans script ni Internet, images du même dossier admises. */
 async function htmlToPdf(file, out) {
-  const root = pathToFileURL(path.dirname(file)).href + "/", w = isolated((u) => u.startsWith(root) || u.startsWith("data:"), "file");
+  const own = inside(path.dirname(file)), w = isolated((u) => own(u) || u.startsWith("data:"), "file");
   try { await w.loadFile(file); fs.writeFileSync(out, await pdf(w, { pageSize: "A4", margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }, generateDocumentOutline: true, generateTaggedPDF: true })); return { ok: true, value: { warn: {} } }; } finally { w.destroy(); }
 }
 
@@ -97,4 +99,4 @@ async function webToPdf(url, out) {
     return { ok: true, value: { title: w.webContents.getTitle() || u.hostname } };
   } catch (e) { return { ok: false, user: true, error: /ERR_/.test(e.message) ? "Cette page n'a pas pu être chargée. Vérifiez l'adresse et la connexion Internet." : e.message }; } finally { clearTimeout(late); w.destroy(); }
 }
-module.exports = { OFFICE, LEGACY, HTML, officeToPdf, htmlToPdf, webToPdf };
+module.exports = { inside, OFFICE, LEGACY, HTML, officeToPdf, htmlToPdf, webToPdf };
