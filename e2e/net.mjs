@@ -1,0 +1,7 @@
+// Vraie mise à jour depuis l'adresse publique. Argument 4 : une copie de l'ancienne application.
+import {start} from "./lib.mjs";import fs from "fs";import {execFileSync} from "child_process";
+const bin=process.argv[4],apps=bin.split("/Atelier PDF.app")[0],plist=()=>{try{return execFileSync("/usr/bin/plutil",["-extract","CFBundleShortVersionString","raw",apps+"/Atelier PDF.app/Contents/Info.plist"],{stdio:["ignore","pipe","ignore"]}).toString().trim()}catch{return ""}};
+const {w,W,shot,cmd,SP}=await start("net");const txt=()=>w.$$eval("#dlg .sigrow",a=>a.map(x=>x.innerText.replace(/\n/g," | ")));
+await W(500);const old=plist();console.log("avant",old);await cmd("updates",500);await w.click('#dlg button:has-text("Vérifier maintenant")');await w.waitForSelector('#dlg button:has-text("Installer")',{timeout:30000});await W(300);console.log(await txt());await shot("net1");
+const t=Date.now();await w.click('#dlg button:has-text("Installer")');for(let i=0;i<180&&[old,""].includes(plist());i++)await new Promise(r=>setTimeout(r,500));console.log("après",plist(),Math.round((Date.now()-t)/1000)+" s");await new Promise(r=>setTimeout(r,5000));
+let pids="";try{pids=execFileSync("/usr/bin/pgrep",["-f",apps+"/Atelier PDF.app/Contents/MacOS/"]).toString().trim()}catch{}console.log("relancée :",pids!=="","| dossier :",fs.readdirSync(apps));for(const p of pids.split("\n").filter(Boolean))process.kill(+p);process.exit(0);
