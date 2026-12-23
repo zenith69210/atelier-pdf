@@ -230,6 +230,7 @@ async function addDoc(info) {
   await show(d);
   if (d.signed) toast(d.signed > 1 ? `Ce document porte ${d.signed} signatures électroniques.` : "Ce document porte une signature électronique.", { action: "Vérifier", run: () => run("signatures") });
   if (d.warn) { const w = d.warn, t = [w.images && `${w.images} image${w.images > 1 ? "s" : ""} dans un format non pris en charge`, w.objects && `${w.objects} objet${w.objects > 1 ? "s" : ""} non repris`, w.hidden && `${w.hidden} feuille${w.hidden > 1 ? "s" : ""} ou diapositive${w.hidden > 1 ? "s" : ""} masquée${w.hidden > 1 ? "s" : ""}, ignorée${w.hidden > 1 ? "s" : ""}`, w.truncated && "feuille coupée à 50 000 lignes"].filter(Boolean); if (t.length) toast("Conversion : " + t.join(", ") + "."); delete d.warn; }
+  if (d.invoice) toast("Facture électronique : ses données sont lisibles.", { action: "Voir les données", run: () => run("invoice") });
   if (d.readOnly) toast("Ce document est protégé : lecture seule.", { action: "Déverrouiller", run: () => run("unlock") });
 }
 
@@ -304,7 +305,7 @@ async function save(d, as) {
   host.call("addRecent", file);
   sel = null;
   if (d === cur) await refresh(d); else drawTabs();
-  toast("Enregistré : " + d.name);
+  toast("Enregistré : " + d.name + (d.lostPdfa ? ". Le document modifié n'est plus déclaré PDF/A : recréez une copie PDF/A si besoin." : ""));
   return true;
 }
 async function closeDoc(d) {
@@ -324,7 +325,7 @@ async function drawHome() {
   const rec = await host.call("recents");
   const card = (t, s, c, p) => el("button", { className: p ? "primary" : "", onclick: () => run(c) }, el("b", { textContent: t }), el("small", { textContent: s }));
   const box = el("div", {}, el("h1", { textContent: "Atelier PDF" }), el("p", { textContent: "Vos documents restent sur cet ordinateur." }),
-    el("div", { className: "cards" }, card("Ouvrir", "Un PDF ou tout autre document", "open", true), card("Assembler", "Réunir plusieurs fichiers en un seul PDF", "merge"), card("Convertir un PDF", "En Word, Excel, PowerPoint, images, texte", "convert"), card("Créer un PDF", "Depuis Word, Excel, PowerPoint, une image", "to-pdf"), card("Comparer", "Voir ce qui change entre deux versions", "compare"), card("Page vierge", "Commencer un nouveau document", "new"), card("Images en PDF", "Une page par photo ou numérisation", "from-images"), card("Page web en PDF", "À partir de son adresse", "from-web"), card("Convertir en série", "Plusieurs fichiers à la fois", "batch")));
+    el("div", { className: "cards" }, card("Ouvrir", "Un PDF ou tout autre document", "open", true), card("Assembler", "Réunir plusieurs fichiers en un seul PDF", "merge"), card("Convertir un PDF", "En Word, Excel, PowerPoint, images, texte", "convert"), card("Créer un PDF", "Depuis Word, Excel, PowerPoint, une image", "to-pdf"), card("Comparer", "Voir ce qui change entre deux versions", "compare"), card("Page vierge", "Commencer un nouveau document", "new"), card("Images en PDF", "Une page par photo ou numérisation", "from-images"), card("Page web en PDF", "À partir de son adresse", "from-web"), card("Facture électronique", "Créer une facture Factur-X", "facturx-new"), card("Convertir en série", "Plusieurs fichiers à la fois", "batch")));
   if (rec.length) {
     box.append(el("h2", {}, "Fichiers récents", el("button", { textContent: "Effacer la liste", onclick: async () => { await host.call("clearRecents"); drawHome(); } })));
     for (const f of rec) box.append(el("button", { className: "rec", onclick: () => guard(openFile)(f) }, el("b", { textContent: base(f) }), el("span", { textContent: "\u200e" + f.slice(0, -base(f).length - 1) })));
@@ -835,6 +836,7 @@ function form({ title, text, fields = [], ok = "OK", error = "", body, wide, sub
     f.append(err, el("div", { className: "btns" }, ...(cancel === false ? [] : [el("button", { type: "button", textContent: cancel || "Annuler", onclick: () => finish(null) })]), ...(closer ? [] : [okb])));
     const finish = (v) => { dlg.oncancel = null; dlg.close(); dlg.replaceChildren(); done(v); };
     dlg.oncancel = (e) => { e.preventDefault(); finish(null); };
+    f.oninput = () => (err.textContent = "");
     f.onsubmit = async (e) => {
       e.preventDefault();
       const v = {}; for (const k in inputs) v[k] = inputs[k].type === "checkbox" ? inputs[k].checked : inputs[k].value;
@@ -995,6 +997,64 @@ async function convertDialog(start = "word") {
   });
   if (!r) return; const f = r.file || r.files[0], name = Object.fromEntries(KIND_OUT)[r.to];
   toast(r.files ? `${r.files.length} image${r.files.length > 1 ? "s créées" : " créée"}` : `${name.split(" (")[0]} : fichier créé${r.to === "excel" && !r.tables ? ". Aucun tableau reconnu, le texte a été placé dans les cellules" : r.turned ? ". Le texte incliné a été placé en fin de page" : r.ocr ? ". Relisez le texte reconnu par OCR" : ""}`, { action: "Afficher", run: () => host.call("reveal", f) });
+}
+/** Copie PDF/A pour l'archivage. */
+async function pdfaDialog() {
+  const d = cur, n = (await api("attachments", { id: d.id })).length;
+  const x = await form({ title: "Copie PDF/A pour l'archivage", text: "Le PDF/A garde tout ce qu'il faut pour rester lisible dans des dizaines d'années : polices et couleurs incluses, aucun contenu externe. L'original n'est pas modifié. La copie ne contient plus de mot de passe, et les champs et annotations deviennent du contenu fixe." + (d.signed ? " Les signatures électroniques ne seront plus vérifiables dans la copie : gardez aussi l'original signé." : ""), ok: "Créer la copie…",
+    fields: n ? [{ k: "keep", type: "checkbox", value: true, label: `Garder ${n > 1 ? `les ${n} pièces jointes` : "la pièce jointe"} (PDF/A-3)` }] : [],
+    submit: async ({ keep }) => { const file = await host.call("pickSave", { name: stem() + " - PDFA.pdf" }); return file ? api("toPdfa", { id: d.id, file, keep: !!keep }) : false; } });
+  if (!x) return; const list = (l) => l.slice(0, 5).join(", ") + (l.length > 5 ? "…" : "");
+  toast(`Copie PDF/A-${x.level} créée` + (x.differ?.length ? `. Vérifiez la page ${list(x.differ)} : l'aspect a un peu changé` : x.replaced?.length ? `. Police absente du PDF, remplacée par une police proche : ${list(x.replaced)}` : ""), { action: "Afficher", run: () => host.call("reveal", x.file) });
+}
+
+// ---- factures électroniques
+const TAXES = [["20", "20 %"], ["10", "10 %"], ["5.5", "5,5 %"], ["2.1", "2,1 %"], ["8.5", "8,5 % (outre-mer)"], ["franchise", "Franchise (art. 293 B)"], ["autoliquidation", "Autoliquidation"], ["intracom", "Livraison intra-UE"], ["export", "Export hors UE"]];
+const UNIT = [["C62", "unité"], ["HUR", "heure"], ["DAY", "jour"], ["MON", "mois"], ["LS", "forfait"], ["KGM", "kg"], ["MTR", "m"], ["MTK", "m²"], ["MTQ", "m³"], ["LTR", "litre"], ["KMT", "km"]];
+const euro = (v) => Number(v).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "\u00a0€";
+async function facturxDialog(d) {
+  const [saved, g] = await Promise.all([host.call("invoiceSeller", {}), d ? api("guessInvoice", { id: d.id }) : { lines: [] }]), today = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  const mine = saved?.siret?.replace(/\s/g, ""), ids = g.sirets || [], sid = mine || ids[0] || "", other = ids.find((x) => x !== sid && x.slice(0, 9) !== sid.slice(0, 9)) || "", vat = (id) => (g.vats || []).find((v) => id && v.slice(4) === id.slice(0, 9)) || "";
+  const I = {}, input = (k, label, value = "", o = {}) => { const i = o.options ? el("select") : el("input", { type: o.type || "text", value, placeholder: o.placeholder || "" }); if (o.options) o.options.forEach(([v, l]) => i.append(new Option(l, v, false, v === value))); I[k] = i; return el("label", { className: "f" + (o.big ? " big" : "") }, el("span", { textContent: label }), i); };
+  const grid = (...k) => el("div", { className: "fgrid" }, ...k), part = (t, ...k) => el("fieldset", {}, el("legend", { textContent: t }), ...k);
+  const lines = el("div", { className: "flines" }), sum = el("div", { className: "ftot", role: "status" }), rows = [];
+  const addLine = (l = {}) => {
+    const cell = (k, label, v, options) => { const i = options ? el("select", { ariaLabel: label }) : el("input", { type: "text", ariaLabel: label, placeholder: label, value: v ?? "" }); options?.forEach(([a, b]) => i.append(new Option(b, a, false, a === v))); i.oninput = later; return [k, i]; };
+    const w = Object.fromEntries([cell("name", "Désignation", l.name), cell("qty", "Quantité", l.qty ?? "1"), cell("unit", "Unité", l.unit || "C62", UNIT), cell("price", "Prix HT", l.price), cell("tax", "TVA", l.tax || rows.at(-1)?.w.tax.value || g.tax || "20", TAXES)]), net = el("output", {}), row = { w, net };
+    const box = el("div", { className: "fline" }, ...Object.values(w), net, el("button", { type: "button", title: "Retirer cette ligne", ariaLabel: "Retirer cette ligne", textContent: "×", onclick: () => { if (rows.length < 2) return; rows.splice(rows.indexOf(row), 1); box.remove(); later(); } })); rows.push(row); lines.append(box); return w.name;
+  };
+  const read = () => rows.map(({ w }) => Object.fromEntries(Object.entries(w).map(([k, i]) => [k, i.value.trim()])));
+  let t, turn = 0; const later = () => { clearTimeout(t); t = setTimeout(count, 180); }, count = async () => { const n = ++turn; let x = null, why = ""; try { x = await api("invoiceTotals", { lines: read(), paid: I.paid.value }); } catch (e) { why = e.message; } if (n !== turn) return; rows.forEach((r, i) => (r.net.textContent = x ? euro(x.lines[i]) : "")); sum.className = "ftot" + (x ? "" : " wait"); sum.replaceChildren(...(x ? [el("span", { textContent: "HT " + euro(x.ht) }), el("span", { textContent: "TVA " + euro(x.vat) }), el("b", { textContent: "TTC " + euro(x.ttc) }), ...(x.due !== x.ttc ? [el("span", { textContent: "Reste à payer " + euro(x.due) })] : []), ...(g.ttc && Math.abs(g.ttc - x.ttc) > 0.004 ? [el("em", { textContent: "Total lu dans le PDF : " + euro(g.ttc) })] : [])] : [el("span", { textContent: why })])); };
+  const body = el("div", { className: "inv" },
+    part("Facture", grid(input("type", "Type", g.type || "380", { options: [["380", "Facture"], ["381", "Avoir"]] }), input("number", "Numéro", g.number), input("date", "Date", g.date || today, { type: "date" }), input("due", "Échéance", g.due, { type: "date" }), input("nature", "Objet", saved?.nature || "S", { options: [["S", "Services"], ["B", "Biens"], ["M", "Biens et services"]] }), input("delivery", "Date de livraison", "", { type: "date" }), input("previous", "N° de la facture d'origine", "", { big: true }), input("previousDate", "Date de la facture d'origine", "", { type: "date" }))),
+    part("Vendeur", grid(input("s.name", "Nom", saved?.name, { big: true }), input("s.siret", "SIRET ou SIREN", saved?.siret || sid), input("s.vat", "N° de TVA", saved?.vat || vat(sid)), input("s.street", "Rue", saved?.street, { big: true }), input("s.zip", "Code postal", saved?.zip), input("s.city", "Ville", saved?.city), input("s.endpoint", "Adresse de facturation électronique", saved?.endpoint, { big: true, placeholder: "Vide : le SIREN" }))),
+    part("Client", grid(input("b.kind", "Client", "fr", { options: [["fr", "Entreprise en France"], ["etranger", "Entreprise à l'étranger"], ["particulier", "Particulier"]] }), input("b.name", "Nom", "", { big: true }), input("b.siret", "SIRET ou SIREN", other), input("b.vat", "N° de TVA", vat(other)), input("b.street", "Rue", "", { big: true }), input("b.zip", "Code postal"), input("b.city", "Ville"), input("b.country", "Pays (2 lettres)", "FR"), input("b.email", "Adresse e-mail", "", { big: true }), input("b.endpoint", "Adresse de facturation électronique", "", { big: true, placeholder: "Vide : le SIREN" }))),
+    part("Lignes", lines, el("button", { type: "button", textContent: "Ajouter une ligne", onclick: () => { addLine().focus(); later(); } }), sum),
+    part("Paiement", grid(input("iban", "IBAN", g.iban || saved?.iban, { big: true }), input("bic", "BIC", g.bic || saved?.bic), input("paid", "Déjà payé (TTC)"), input("terms", "Conditions de paiement", saved?.terms, { big: true, placeholder: "Exemple : à 30 jours" }), input("order", "N° de commande du client"), input("free", "Remarque", "", { big: true }))),
+    el("p", { className: "hint", textContent: d ? "Les mentions légales obligatoires (retard de paiement, indemnité de 40 €, escompte) sont ajoutées aux données avec les formules habituelles. Vérifiez qu'elles correspondent à celles de votre PDF." : "Les mentions légales obligatoires (retard de paiement, indemnité de 40 €, escompte) sont ajoutées avec les formules habituelles." }));
+  const hide = (k, v) => { I[k].closest("label").hidden = v; }, adapt = () => { const c = I.type.value === "381", k = I["b.kind"].value; hide("previous", !c); hide("previousDate", !c); hide("b.siret", k !== "fr"); hide("b.endpoint", k !== "fr"); hide("b.email", k === "fr"); hide("b.country", k === "fr"); hide("b.vat", k === "particulier"); };
+  I.type.onchange = I["b.kind"].onchange = adapt; I.paid.oninput = later; adapt(); (g.lines.length ? g.lines : [{}]).forEach(addLine); count();
+  const group = (p) => Object.fromEntries(Object.keys(I).filter((k) => k.startsWith(p)).map((k) => [k.slice(2), I[k].value.trim()])), v = (k) => I[k].value.trim();
+  const out = await form({ title: "Facture électronique Factur-X", wide: true, body, ok: "Créer la facture…", focus: I.number,
+    text: d ? (g.text ? "Vos données sont ajoutées à une copie du PDF ouvert. Ce qui a pu être lu est prérempli : relisez chaque champ." : "Vos données sont ajoutées à une copie du PDF ouvert. Ce PDF n'a pas de texte lisible : rien n'a pu être prérempli.") : "L'application fabrique la page de la facture et y joint les données.",
+    submit: async () => {
+      const data = { seller: group("s."), buyer: group("b."), lines: read() }; for (const k of ["type", "number", "date", "due", "nature", "delivery", "previous", "previousDate", "iban", "bic", "paid", "terms", "order", "free"]) data[k] = v(k); if (data.type !== "381") data.previous = data.previousDate = "";
+      await api("invoiceCheck", { data }); const file = await host.call("pickSave", { name: `${data.type === "381" ? "Avoir" : "Facture"} ${data.number.replace(/[\\/:*?"<>|]/g, "-")}.pdf` }); if (!file) return false;
+      const make = async (sure) => { if (d) return api("facturx", { id: d.id, data, file, sure }); const x = await host.call("invoiceNew", { data, file }); if (!x.ok) throw new Error(x.error); return x.value; };
+      let x = await make(); if (x.ask) { if (!(await ask("Les données ne correspondent pas au PDF", x.ask, "Créer quand même"))) return false; x = await make(true); }
+      await host.call("invoiceSeller", { save: { ...data.seller, iban: data.iban, bic: data.bic, terms: data.terms, nature: data.nature } }); return x;
+    } });
+  if (!out) return; await openFile(out.file); toast("Facture Factur-X créée. Pour la transmettre, déposez-la sur votre plateforme agréée.", { action: "Afficher", run: () => host.call("reveal", out.file) });
+}
+/** Données d'une facture électronique reçue. */
+async function invoiceDialog() {
+  const d = cur, v = await api("readInvoice", { id: d.id }), m = (x) => (x === "" ? "" : v.currency === "EUR" ? euro(x) : `${Number(x).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} ${v.currency}`), who = (t, p) => el("div", {}, el("small", { textContent: t }), ...(p ? [el("b", { textContent: p.name }), ...[p.address, p.id && "N° " + p.id, p.vat && "TVA " + p.vat].filter(Boolean).map((x) => el("span", { textContent: x }))] : [el("span", { textContent: "Non indiqué" })]));
+  const units = Object.fromEntries(UNIT), num = (x) => (x === "" ? "" : Number(x).toLocaleString("fr-FR", { maximumFractionDigits: 6 })), tr = (tag, c) => el("tr", {}, ...c.map((x) => el(tag, { textContent: x })));
+  const body = el("div", { className: "inv" }, el("p", { className: v.checks.length ? "err" : "hint", textContent: v.checks.length ? v.checks.join(" ") : "Les totaux des données sont cohérents entre eux. Comparez-les à la page : seules les données sont lues par les logiciels comptables." }), el("div", { className: "who" }, who("Vendeur", v.seller), who("Client", v.buyer)),
+    ...(v.lines.length ? [el("div", { className: "ftable" }, el("table", {}, tr("th", ["Désignation", "Quantité", "Prix HT", "TVA", "Total HT"]), ...v.lines.slice(0, 500).map((l) => tr("td", [l.name, `${num(l.qty)} ${units[l.unit] || ""}${Math.abs(l.qty) >= 2 && ["C62", "HUR", "DAY", "LTR", "LS"].includes(l.unit) ? "s" : ""}`.trim(), m(l.price), l.rate === "" ? "" : num(l.rate) + " %", m(l.net)]))))] : []),
+    el("div", { className: "ftot" }, el("span", { textContent: "HT " + m(v.ht) }), el("span", { textContent: "TVA " + m(v.vat) }), el("b", { textContent: "TTC " + m(v.ttc) }), el("span", { textContent: "À payer " + m(v.due$) })), ...(v.iban ? [el("p", { className: "hint", textContent: "IBAN indiqué : " + v.iban.replace(/(.{4})(?=.)/g, "$1 ") + ". Avant de payer, vérifiez-le auprès du vendeur s'il est nouveau." })] : []));
+  const save = await form({ title: `${v.type === "381" ? "Avoir" : "Facture"} ${v.number}`, wide: true, body, cancel: "Fermer", ok: "Enregistrer les données…", text: [v.date && "Du " + v.date, v.due && "échéance " + v.due, v.level && "profil " + v.level].filter(Boolean).join(", "), submit: async () => { const file = await host.call("pickSave", { name: stem() + ".xml", ext: "xml" }); if (!file) return false; await api("saveInvoiceXml", { id: d.id, file }); return { file }; } });
+  if (save) toast("Données enregistrées", { action: "Afficher", run: () => host.call("reveal", save.file) });
 }
 /** Conversion de plusieurs fichiers à la suite. */
 async function batchDialog() {
@@ -1288,6 +1348,7 @@ const GLOBAL = {
   "from-images": async () => { const files = await host.call("pickFiles", { images: true }); if (files.length) await addDoc(await api("fromImages", { files })); },
   convert: () => convertAny(), "export-word": () => convertAny("word"), "export-excel": () => convertAny("excel"), "export-ppt": () => convertAny("powerpoint"),
   "to-pdf": async () => { const files = await host.call("pickFiles", { office: true, title: "Choisir les fichiers à convertir en PDF" }); for (const f of files) await guard(openFile)(f); }, batch: () => batchDialog(),
+  "facturx-new": () => facturxDialog(null),
   "from-web": async () => { const r = await form({ title: "Page web en PDF", text: "L'application se connecte à cette adresse, sans vos identifiants ni vos cookies.", fields: [{ k: "url", label: "Adresse de la page", placeholder: "https://www.exemple.fr/page" }], ok: "Créer le PDF", submit: async (v) => { const x = await host.call("webToPdf", { url: v.url.trim() }); if (!x.ok) throw new Error(x.error); return x.value; } }); if (r) await addDoc(r); },
   compare: () => compareDialog(), merge: () => mergeDialog(), "create-cert": () => createCertDialog(),
   quit: async () => { for (const d of [...docs]) { if (d.dirty) await show(d); if (!(await closeDoc(d))) return; } host.call("quit"); },
@@ -1297,7 +1358,8 @@ const COMMANDS = {
   crop: () => setTool("crop"), "crop-margins": () => cropDialog(null), "crop-reset": () => mutate("crop", { reset: true }).then(buildThumbs), link: () => setTool("link"), stamp: () => setTool("stamp"),
   "add-bookmark": async () => { const page = cur.page, v = await form({ title: `Signet vers la page ${page + 1}`, fields: [{ k: "title", label: "Titre", value: "Page " + (page + 1) }], ok: "Ajouter" }); if (v) await mutate("addBookmark", { title: v.title, page }); showOutline(); },
   "auto-bookmarks": async () => { if ((await api("outline", { id: cur.id })).length && !(await ask("Remplacer les signets existants ?", "Les signets seront recréés d'après les titres du document.", "Remplacer"))) return; const r = await mutate("autoBookmarks"); if (r) toast(`${r.count} signet${r.count > 1 ? "s créés" : " créé"}`); showOutline(); },
-  attachments: () => attachDialog(), "find-redact": () => findRedactDialog(), clean: () => cleanDialog(),
+  attachments: () => attachDialog(), pdfa: () => pdfaDialog(), invoice: () => invoiceDialog(),
+  facturx: () => (cur.invoice ? toast("Ce document est déjà une facture électronique.", { action: "Voir les données", run: () => run("invoice") }) : facturxDialog(cur)), "find-redact": () => findRedactDialog(), clean: () => cleanDialog(),
   nup: async () => { const id = cur.id, r = await form({ title: "Plusieurs pages par feuille", text: "Crée un nouveau document A4, prêt à imprimer.", fields: [{ k: "layout", type: "select", label: "Disposition", options: [["2", "2 pages par feuille"], ["4", "4 pages par feuille"], ["6", "6 pages par feuille"], ["9", "9 pages par feuille"], ["livret", "Livret à plier (imprimer recto verso, bord court)"]] }, { k: "border", type: "checkbox", label: "Tracer un cadre autour des pages" }, RANGE], ok: "Créer", submit: (v) => api("nup", { id, ...v }) }); if (r) await addDoc(r); },
   "extract-images": async () => { const id = cur.id, dir = await host.call("pickDir", { title: "Dossier où enregistrer les images" }); if (!dir) return; const r = await api("extractImages", { id, dir }); toast(`${r.files.length} image${r.files.length > 1 ? "s extraites" : " extraite"}`, { action: "Afficher", run: () => host.call("reveal", r.files[0]) }); },
   "export-form": async () => { const id = cur.id, file = await host.call("pickSave", { name: stem() + " - données.csv", ext: "csv" }); if (!file) return; const r = await api("exportForm", { id, file }); toast(`${r.count} champ${r.count > 1 ? "s exportés" : " exporté"}`, { action: "Afficher", run: () => host.call("reveal", file) }); },

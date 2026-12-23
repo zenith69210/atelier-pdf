@@ -5,6 +5,7 @@
 //   --version x  impose le numéro de version
 import { execFileSync } from "node:child_process"; import crypto from "node:crypto"; import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import { createRequire } from "node:module";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."), arg = process.argv.slice(2), has = (a) => arg.includes(a), require = createRequire(import.meta.url), { compare, readManifest } = require("../src/update.js");
+const known = ["--verifier", "--signer", "--forcer", "--version"], odd = arg.find((a, i) => !known.includes(a) && arg[i - 1] !== "--version"); if (odd) { console.error(`Option inconnue : ${odd}. Options : ${known.join(", ")}`); process.exit(1); }
 process.chdir(root); const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false" }, win = process.platform === "win32", run = (c, ...a) => { console.log("\n> " + [c, ...a].join(" ")); execFileSync(c, a, { stdio: "inherit", env, shell: win }); }, pkg = () => JSON.parse(fs.readFileSync("package.json", "utf8"));
 const versions = () => { const l = JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages, live = Object.entries(l).filter(([k, v]) => k && (!v.dev || k === "node_modules/electron")); return Object.fromEntries(live.map(([k, v]) => [k.replace("node_modules/", ""), v.version])); };
 const stop = (t) => { console.error("\n" + t); process.exit(1); };
@@ -16,7 +17,8 @@ if (!has("--signer")) {
   try { run("npm", "test"); } catch { stop("Un test échoue avec les nouveaux composants : publication arrêtée."); }
   const force = has("--forcer"), i = arg.indexOf("--version"), p = pkg(); if (i >= 0) { compare(arg[i + 1], p.version); p.version = arg[i + 1]; } else if (changed.length || force) { const v = p.version.split(".").map(Number); v[2]++; p.version = v.join("."); }
   if (p.version !== pkg().version) { const w = (f, o) => fs.writeFileSync(f, JSON.stringify(o, null, 2) + "\n"); w("package.json", p); const l = JSON.parse(fs.readFileSync("package-lock.json", "utf8")); l.version = l.packages[""].version = p.version; w("package-lock.json", l); }
-  if (changed.length || !force) fs.writeFileSync("nouveautes.txt", changed.length ? "Composants mis à jour : " + changed.map((k) => `${k} ${after[k]}`).join(", ") + "." : "Améliorations de l'application.");
+  const parts = changed.length ? "Composants mis à jour : " + changed.map((k) => `${k} ${after[k]}`).join(", ") + "." : "";
+  if (parts || !force) fs.writeFileSync("nouveautes.txt", force ? fs.readFileSync("nouveautes.txt", "utf8").trim() + " " + parts : parts || "Améliorations de l'application.");
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `change=${changed.length > 0 || force}\nversion=${p.version}\n`);
   if (has("--verifier")) process.exit(0);
   fs.rmSync("dist", { recursive: true, force: true }); if (process.platform === "darwin") run("npx", "electron-builder", "--mac", "--publish", "never"); run("npx", "electron-builder", "--win", "--publish", "never");

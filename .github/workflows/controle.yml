@@ -1,4 +1,4 @@
-# À chaque envoi : tests sur Windows et Mac, puis validation des PDF/A par veraPDF, le validateur de référence.
+# À chaque envoi : tests sur Windows et Mac, puis validation des PDF/A par veraPDF et des factures par les règles officielles Factur-X.
 name: Contrôle
 on: { push: { branches: ["**"] } }
 permissions: { contents: read }
@@ -24,4 +24,5 @@ jobs:
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q reportlab factur-x saxonche
           /tmp/v/bin/python test/fixtures/type1.py /tmp/type1.pdf
           node outils/conformite.mjs copies /tmp/type1.pdf
+          /tmp/v/bin/python test/fixtures/valide.py copies/facture-*.pdf
       - run: cd copies && docker run --rm -v "$PWD:/data:ro" -w /data verapdf/cli:latest --flavour 0 --format text -v *.pdf

@@ -1,6 +1,6 @@
 # Atelier PDF
 
-Créer, convertir, modifier, signer et assembler des PDF sur Mac et Windows. Vos documents restent sur votre ordinateur.
+Créer, convertir, modifier, signer et assembler des PDF sur Mac et Windows, avec copies d'archivage PDF/A et factures électroniques Factur-X. Vos documents restent sur votre ordinateur.
 
 **[Télécharger la dernière version](https://github.com/zenith69210/atelier-pdf/releases/latest)**
 

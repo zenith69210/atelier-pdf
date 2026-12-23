@@ -2036,6 +2036,7 @@ api.toPdfa = ({ id, file, keep }) => {
 };
 const invoiceCall = (fn) => { try { return fn(); } catch (x) { if (x instanceof inv.InvoiceError) fail(x.message); throw x; } };
 api.invoiceTotals = ({ lines, paid }) => invoiceCall(() => inv.totals(lines, paid));
+api.invoiceCheck = ({ data }) => invoiceCall(() => { inv.prepare(data); return true; });
 api.invoiceHtml = ({ data }) => invoiceCall(() => inv.toHtml(inv.prepare(data)));
 /** Préremplit la saisie d'après le texte et les tableaux de la facture ouverte. */
 api.guessInvoice = ({ id }) => {
@@ -2052,6 +2053,7 @@ api.facturx = ({ id, src, data, file, sure }) => {
     const r = toPdfa(d, { part: 3, title: `${v.type === "381" ? "Avoir" : "Facture"} ${v.number}`, files: [{ name: "factur-x.xml", data: Buffer.from(inv.toXml(v), "utf8"), mime: "text/xml", relation: "Alternative", description: "Données de la facture au format Factur-X" }, ...unique(others(d)).map((f) => ({ ...f, relation: "Supplement" }))], facturx: { name: "factur-x.xml", level: "EN 16931", author: v.seller.name } }); writeAtomic(file, r.bytes); return { file, differ: r.differ, replaced: r.replaced };
   } catch (x) { if (x instanceof UserError) throw x; fail(`Création impossible : ${x.message}.`); } finally { d.destroy(); }
 };
+api.saveInvoiceXml = ({ id, file }) => { const d = entry(id).doc, x = invoiceFile(d) || fail("Ce document ne contient pas de facture électronique."); writeAtomic(file, d.getEmbeddedFileContents(x).asUint8Array().slice()); return true; };
 api.readInvoice = ({ id }) => { const d = entry(id).doc, x = invoiceFile(d) || fail("Ce document ne contient pas de facture électronique."); return invoiceCall(() => inv.readXml(d.getEmbeddedFileContents(x).asUint8Array().slice())); };
 
 // ---------------------------------------------------------------- confidentialité

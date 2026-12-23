@@ -36,6 +36,9 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 - `src/print.js` : mise en page de ces documents et des pages web en PDF, fenêtre isolée
 - `src/update.js`, `src/update.json` : mises à jour signées et contrôle des failles
 - `outils/maj.mjs` : fabrication et signature d'une version
+- `src/pdfa.mjs`, `src/type1.mjs` : copies PDF/A-2b et 3b, conversion des anciennes polices
+- `src/facture.mjs` : factures Factur-X (calculs, règles françaises, XML, lecture)
+- `outils/conformite.mjs`, `test/fixtures/valide.py` : fichiers soumis à veraPDF et aux règles officielles Factur-X
 - `src/ocr.mjs` : reconnaissance de texte hors ligne (Tesseract, français et anglais)
 - `src/main.js`, `src/preload.js` : fenêtre, menus, fichiers, impression
 - `src/ui/` : interface
@@ -44,7 +47,9 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 
 - Anciens formats .doc et .rtf : convertis sur Mac seulement, avec une mise en page simplifiée. Les anciens .xls et .ppt doivent d'abord être enregistrés en .xlsx ou .pptx.
 - Word vers PDF : les notes de bas de page sont placées en fin de document. Les images EMF, WMF et TIFF ne sont pas reprises.
-- Pas de PDF/A, de contrôle avant impression professionnelle ni d'envoi de demandes de signature en ligne.
+- PDF/A : niveaux 2b et 3b, contrôlés avec veraPDF. Les niveaux a et u, qui demandent un balisage ou un codage complets, ne sont pas proposés. Les signatures électroniques ne passent pas dans la copie.
+- Factur-X : factures et avoirs en euros, profil EN 16931. Les remises se saisissent en lignes de quantité négative. L'application crée et lit les factures mais ne les transmet pas : il faut une plateforme agréée.
+- Pas de contrôle avant impression professionnelle ni d'envoi de demandes de signature en ligne.
 - L'application n'est pas signée auprès d'Apple ni de Microsoft : un avertissement s'affiche à la première ouverture.
 
 ## Licence
