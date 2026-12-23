@@ -1,7 +1,7 @@
 {
   "name": "atelier-pdf",
   "productName": "Atelier PDF",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Créer, modifier et assembler des documents PDF",
   "main": "src/main.js",
   "license": "AGPL-3.0-or-later",
