@@ -5,15 +5,18 @@ const os = require("node:os");
 const { execFile, execFileSync, spawn } = require("node:child_process");
 const updater = require("./update.js"), UPDATE = require("./update.json");
 const { OFFICE, LEGACY, HTML, officeToPdf, htmlToPdf, webToPdf } = require("./print.js");
+const finder = require("./finder.js");
 
 const mac = process.platform === "darwin";
-const OPEN_EXT = ["pdf", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", ...OFFICE, ...(process.platform === "darwin" ? LEGACY : []), "epub", "xps", "cbz", "svg", "txt", ...HTML];
-const IMG_EXT = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"];
+const OPEN_EXT = ["pdf", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", ...OFFICE, ...(process.platform === "darwin" ? LEGACY : []), "epub", "xps", "cbz", "svg", "txt", ...HTML];
+const IMG_EXT = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif"];
 let win = null, ready = false, closing = false, engine = null, seq = 0;
 const waiting = new Map(), pendingFiles = [];
 
 if (process.env.ATELIER_USERDATA) app.setPath("userData", process.env.ATELIER_USERDATA);
-if (!app.requestSingleInstanceLock()) app.quit();
+// Clic droit > « Convertir en PDF » : `--convertir fichier…`, sans ouvrir de fenêtre. La liste est transmise si l'application tourne déjà.
+const direct = (() => { const i = process.argv.indexOf("--convertir"); return i < 0 ? null : process.argv.slice(i + 1).filter((f) => path.isAbsolute(f)); })();
+if (!app.requestSingleInstanceLock({ direct })) app.exit(0);
 
 // ---- polices libres : téléchargées sur demande explicite
 const fontDir = () => path.join(app.getPath("userData"), "polices");
@@ -92,7 +95,25 @@ async function convertFirst(files) {
   }
   return { ok: true, warn };
 }
+/** Photos d'iPhone : lues par le système, puis traitées comme un JPEG. */
+const isHeic = (f) => typeof f === "string" && ["heic", "heif"].includes(extOf(f));
+const WIC = `$ErrorActionPreference='Stop';Add-Type -AssemblyName PresentationCore;$i=[IO.File]::OpenRead($env:ATELIER_IN);$d=[Windows.Media.Imaging.BitmapDecoder]::Create($i,'None','OnLoad');$e=New-Object Windows.Media.Imaging.JpegBitmapEncoder;$e.QualityLevel=94;$e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($d.Frames[0]));$o=[IO.File]::Create($env:ATELIER_OUT);$e.Save($o);$o.Close();$i.Close()`;
+async function photo(file) {
+  const dir = TEMP(), jpg = path.join(dir, "photo.jpg"), name = path.basename(file), run = (c, a, env) => new Promise((ok, no) => execFile(c, a, { timeout: 60000, windowsHide: true, env: { ...process.env, ...env } }, (e) => (e ? no(e) : ok())));
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    if (mac) await run("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "94", file, "--out", jpg]);
+    else await run(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", WIC], { ATELIER_IN: file, ATELIER_OUT: jpg });
+    if (!fs.existsSync(jpg)) throw new Error("vide"); return await call("usePhoto", { file, jpg });
+  } catch (e) {
+    return { ok: false, user: true, error: e.code === "ENOENT" ? `« ${name} » est introuvable.` : mac ? `« ${name} » n'a pas pu être lue.` : `« ${name} » n'a pas pu être lue. Pour les photos d'iPhone, installez « Extensions d'image HEIF » et « Extensions vidéo HEVC » depuis le Microsoft Store, ou enregistrez la photo en JPEG.` };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
 async function api(fn, args) {
+  const heic = [...new Set([args?.file, ...(Array.isArray(args?.files) ? args.files : []), ...(Array.isArray(args?.items) ? args.items.map((i) => i?.file) : [])].filter(isHeic))]; if (!heic.length) return convertAndCall(fn, args);
+  try { for (const f of heic) { const r = await photo(f); if (!r.ok) return r; } return await convertAndCall(fn, args); } finally { for (const f of heic) await call("usePhoto", { file: f }); }
+}
+async function convertAndCall(fn, args) {
   const files = ["open", "probe", "insertFile", "batchOne"].includes(fn) ? [args?.file] : fn === "merge" ? (args?.items || []).map((i) => i.file) : [], list = files.filter(needsPrint);
   if (!list.length) return call(fn, args);
   const c = await convertFirst(list); if (!c.ok) return c;
@@ -199,7 +220,7 @@ const host = {
     win.setTitle(name ? `${name}${dirty && !mac ? " •" : ""} - Atelier PDF` : "Atelier PDF");
     if (mac) { win.setDocumentEdited(!!dirty); win.setRepresentedFilename(file || ""); }
   },
-  quit: () => { closing = true; win.destroy(); app.quit(); },
+  quit: () => { closing = !quickCount; win.destroy(); if (!quickCount) app.quit(); },
   /** Imprimantes installées et ce qu'elles savent faire. */
   async printers() {
     const list = await win.webContents.getPrintersAsync().catch(() => []);
@@ -236,15 +257,34 @@ for (const k in host) ipcMain.handle("host:" + k, (_e, a) => host[k](a));
 const fromArgs = (argv) => argv.slice(1).filter((a) => !a.startsWith("-") && OPEN_EXT.includes(path.extname(a).slice(1).toLowerCase()) && fs.existsSync(a)).map((a) => path.resolve(a));
 function openFiles(files) { pendingFiles.push(...files); flushFiles(); }
 function flushFiles() { if (ready && win && pendingFiles.length) win.webContents.send("open-files", pendingFiles.splice(0)); }
-app.on("open-file", (e, f) => { e.preventDefault(); openFiles([f]); });
-app.on("second-instance", (_e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } openFiles(fromArgs(argv)); });
+app.on("open-file", (e, f) => { e.preventDefault(); showWindow(); openFiles([f]); });
+app.on("activate", () => showWindow());
+const showWindow = () => { if (!win && !closing && app.isReady() && engine) createWindow(); };
+
+// ---- conversion directe depuis le clic droit
+let quick = Promise.resolve(), quickCount = 0;
+function convertDirect(files) {
+  quickCount++; quick = quick.then(() => runDirect(files)).catch(() => {}).finally(() => { if (!--quickCount && !win) { closing = true; app.quit(); } }); return quick;
+}
+async function runDirect(files) {
+  const bad = []; let last = null;
+  for (const f of files) {
+    const name = path.basename(f), dir = path.dirname(f);
+    if (extOf(f) === "pdf" || !OPEN_EXT.includes(extOf(f))) { bad.push(`« ${name} » : ${extOf(f) === "pdf" ? "c'est déjà un PDF" : "ce type de fichier n'est pas pris en charge"}.`); continue; }
+    let r; try { fs.readFileSync(f).subarray(0, 1); fs.accessSync(dir, fs.constants.W_OK); r = await api("batchOne", { file: f, to: "pdf", dir }); } catch (e) { r = { ok: false, error: e.code === "ENOENT" ? "fichier introuvable" : /EACCES|EPERM|EROFS/.test(e.code) ? "EACCES" : e.message }; }
+    if (r.ok) last = r.value.files[0]; else bad.push(/EACCES|EPERM|EROFS|permission/i.test(r.error) ? `« ${name} » : Atelier PDF n'a pas le droit d'écrire dans ce dossier.${mac ? " Autorisez-le dans Réglages Système > Confidentialité et sécurité > Fichiers et dossiers." : ""}` : r.error.includes(name) ? r.error : `« ${name} » : ${r.error}`);
+  }
+  if (last && path.dirname(last) !== app.getPath("desktop") && !process.env.ATELIER_HIDDEN) shell.showItemInFolder(last); // le bureau est déjà sous les yeux
+  if (bad.length) { app.focus({ steal: true }); await dialog.showMessageBox({ type: "warning", message: bad.length > 1 ? "Certains fichiers n'ont pas été convertis" : "Ce fichier n'a pas été converti", detail: bad.join("\n"), buttons: ["OK"] }); }
+}
+app.on("second-instance", (_e, argv, _d, extra) => { if (Array.isArray(extra?.direct)) { convertDirect(extra.direct.map(String)); return; } showWindow(); if (win) { if (win.isMinimized()) win.restore(); win.focus(); } openFiles(fromArgs(argv)); });
 
 // ---- menus
 const cmd = (label, id, accelerator, extra) => ({ label, accelerator, click: () => win?.webContents.send("command", id), ...extra });
 const sep = { type: "separator" };
 function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(mac ? [{ label: "Atelier PDF", submenu: [{ role: "about", label: "À propos d'Atelier PDF" }, cmd("Mises à jour et sécurité…", "updates"), sep, { role: "hide", label: "Masquer" }, { role: "hideOthers", label: "Masquer les autres" }, { role: "unhide", label: "Tout afficher" }, sep, { role: "quit", label: "Quitter" }] }] : []),
+    ...(mac ? [{ label: "Atelier PDF", submenu: [{ role: "about", label: "À propos d'Atelier PDF" }, cmd("Mises à jour et sécurité…", "updates"), { label: "« Convertir en PDF » au clic droit dans le Finder", type: "checkbox", checked: state().finder !== false, enabled: app.isPackaged && finder.eligible(bundle()), click: (i) => { setState({ finder: i.checked }); if (i.checked) finder.add(bundle()); else finder.remove(); } }, sep, { role: "hide", label: "Masquer" }, { role: "hideOthers", label: "Masquer les autres" }, { role: "unhide", label: "Tout afficher" }, sep, { role: "quit", label: "Quitter" }] }] : []),
     { label: "Fichier", submenu: [
       cmd("Nouveau document vierge", "new", "CmdOrCtrl+N"), cmd("Ouvrir…", "open", "CmdOrCtrl+O"), { label: "Créer un PDF", submenu: [cmd("Depuis Word, Excel, PowerPoint…", "to-pdf"), cmd("Depuis des images (un seul PDF)…", "from-images"), cmd("Depuis une page web…", "from-web"), sep, cmd("Facture électronique Factur-X…", "facturx-new")] }, { label: "Convertir le PDF", submenu: [cmd("En Word…", "export-word"), cmd("En Excel…", "export-excel"), cmd("En PowerPoint…", "export-ppt"), cmd("En images…", "export-images"), cmd("En texte…", "export-text"), sep, cmd("En PDF/A pour l'archivage…", "pdfa"), cmd("En facture électronique Factur-X…", "facturx"), sep, cmd("Extraire les images…", "extract-images"), cmd("Exporter les données du formulaire…", "export-form")] }, cmd("Convertir plusieurs fichiers…", "batch"), cmd("Assembler des fichiers…", "merge", "CmdOrCtrl+Shift+M"), sep,
       cmd("Enregistrer", "save", "CmdOrCtrl+S"), cmd("Enregistrer sous…", "save-as", "CmdOrCtrl+Shift+S"), cmd("Enregistrer une copie allégée…", "compress"), sep,
@@ -264,7 +304,9 @@ function buildMenu() {
   ]));
 }
 
+let watching = false;
 function createWindow() {
+  if (!watching) { watching = true; daily(); }
   ready = false;
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 900, minHeight: 600, title: "Atelier PDF", backgroundColor: "#eceef1", show: !process.env.ATELIER_HIDDEN,
@@ -277,5 +319,8 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "ui", "index.html"));
 }
 
-app.whenReady().then(() => { session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false)); session.defaultSession.setPermissionCheckHandler(() => false); if (mac && app.isPackaged) updater.leftovers(bundle()); daily(); startEngine(); buildMenu(); pendingFiles.push(...fromArgs(process.argv)); createWindow(); });
-app.on("window-all-closed", () => { closing = true; app.quit(); });
+app.whenReady().then(() => { session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false)); session.defaultSession.setPermissionCheckHandler(() => false); if (mac && app.isPackaged) updater.leftovers(bundle()); startEngine(); buildMenu();
+  if (mac && app.isPackaged && !process.env.ATELIER_USERDATA && finder.eligible(bundle()) && state().finder !== false) try { finder.add(bundle()); } catch {}
+  if (direct) { convertDirect(direct); return; }
+  pendingFiles.push(...fromArgs(process.argv)); createWindow(); });
+app.on("window-all-closed", () => { if (quickCount) return; closing = true; app.quit(); });

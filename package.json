@@ -113,7 +113,9 @@
             "tif",
             "tiff",
             "webp",
-            "svg"
+            "svg",
+            "heic",
+            "heif"
           ],
           "name": "Image",
           "role": "Viewer",

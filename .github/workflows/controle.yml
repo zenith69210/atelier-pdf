@@ -39,6 +39,7 @@ jobs:
       - run: |
           npm install --no-save --prefix e2e playwright-core@$(node -p "require('./e2e/version.json').playwright")
           node e2e/k.mjs "$PWD" "$RUNNER_TEMP" "$PWD/dist/win-unpacked/Atelier PDF.exe"
+          node e2e/d.mjs "$PWD" "$RUNNER_TEMP" "$PWD/dist/win-unpacked/Atelier PDF.exe"
         shell: bash
       - run: ./outils/installation.ps1
         shell: pwsh

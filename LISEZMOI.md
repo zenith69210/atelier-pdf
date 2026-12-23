@@ -57,3 +57,9 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 ## Licence
 
 Le moteur MuPDF est sous licence AGPL 3.0 : distribuer l'application à des tiers impose de leur fournir ce code source sous la même licence, ou d'acheter une licence commerciale à Artifex.
+
+## Clic droit
+
+- **Mac** : clic droit sur un document ou une photo > « Convertir en PDF avec Atelier PDF » (parfois dans « Actions rapides » ou « Services »). Le PDF est créé à côté du fichier, sans jamais remplacer un PDF existant. L'application doit être dans le dossier Applications et avoir été ouverte une fois. Pour retirer cette ligne : menu Atelier PDF > « Convertir en PDF » au clic droit dans le Finder ; faites-le avant de désinstaller l'application.
+- **Windows** : clic droit > « Convertir en PDF avec Atelier PDF » ouvre le fichier converti, à enregistrer ensuite.
+- **Photos d'iPhone (.heic)** : lues directement sur Mac. Sous Windows, il faut les extensions HEIF et HEVC du Microsoft Store.

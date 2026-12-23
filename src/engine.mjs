@@ -24,7 +24,7 @@ let nextId = 1;
 export class UserError extends Error {}
 const fail = (msg) => { throw new UserError(msg); };
 
-const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"];
+const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif"];
 const CONVERT_EXT = [".epub", ".xps", ".cbz", ".svg", ".txt", ".docx", ".pptx", ".html", ".htm", ".xhtml"];
 export const OPEN_EXT = [".pdf", ...IMAGE_EXT, ...CONVERT_EXT];
 
@@ -112,9 +112,31 @@ function imagesToPdf(files) {
   return doc;
 }
 
+const photos = new Map(); // photos d'iPhone déjà traduites en JPEG par le processus principal
+/** Rotation notée par l'appareil photo dans un JPEG : 1 (droite) à 8. */
+function orientation(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  for (let i = 2; i + 10 < b.length && b[i] === 0xff && b[i + 1] !== 0xda; i += 2 + b.readUInt16BE(i + 2)) {
+    if (b[i + 1] !== 0xe1 || b.toString("latin1", i + 4, i + 10) !== "Exif\0\0") continue;
+    try {
+      const t = i + 10, le = b.toString("latin1", t, t + 2) === "II", u16 = (o) => (le ? b.readUInt16LE(o) : b.readUInt16BE(o)), d = t + (le ? b.readUInt32LE(t + 4) : b.readUInt32BE(t + 4));
+      for (let k = 0; k < u16(d); k++) if (u16(d + 2 + k * 12) === 0x0112) { const o = u16(d + 2 + k * 12 + 8); return o >= 1 && o <= 8 ? o : 1; }
+    } catch {} return 1;
+  }
+  return 1;
+}
+/** Image prête à poser, remise droite si l'appareil était tourné. */
+function readImage(file, data) {
+  const b = data ? Buffer.from(data, "base64") : photos.get(file) ?? fs.readFileSync(file), img = new m.Image(b), o = orientation(b); if (o === 1) return img;
+  const w = img.getWidth(), h = img.getHeight(), [W, H] = o > 4 ? [h, w] : [w, h], pix = new m.Pixmap(m.ColorSpace.DeviceRGB, [0, 0, W, H], false); pix.clear(255);
+  const dev = new m.DrawDevice(Matrix.identity, pix);
+  dev.fillImage(img, { 2: [-w, 0, 0, h, w, 0], 3: [-w, 0, 0, -h, w, h], 4: [w, 0, 0, -h, 0, h], 5: [0, w, h, 0, 0, 0], 6: [0, w, -h, 0, h, 0], 7: [0, -w, -h, 0, h, w], 8: [0, -w, h, 0, 0, w] }[o], 1); dev.close();
+  const out = new m.Image(pix.asJPEG(94)); pix.destroy(); dev.destroy(); img.destroy(); return out;
+}
+
 function addImagePage(doc, file) {
   let img;
-  try { img = new m.Image(fs.readFileSync(file)); } catch { fail(`Image illisible : ${path.basename(file)}`); }
+  try { img = readImage(file); } catch { fail(`Image illisible : ${path.basename(file)}`); }
   const w = img.getWidth(), h = img.getHeight();
   // Tient dans un A4 (portrait ou paysage) avec sa proportion d'origine.
   const [mw, mh] = w > h ? [842, 595] : [595, 842];
@@ -217,6 +239,7 @@ api.officeCompose = ({ parts, out, title, author, lang }) => {
 };
 /** Le processus principal confie ici le PDF obtenu ; le fichier d'origine peut ensuite être ouvert, inséré ou assemblé comme un autre. */
 api.useConverted = ({ file, pdf }) => { if (pdf) converted.set(file, fs.readFileSync(pdf)); else converted.delete(file); };
+api.usePhoto = ({ file, jpg }) => { if (jpg) photos.set(file, fs.readFileSync(jpg)); else photos.delete(file); };
 
 // Les pages chargées sont libérées après chaque appel : le moteur garde sinon
 // en cache une version périmée après un aplatissement ou une réorganisation.
@@ -1003,7 +1026,7 @@ const FT_FONT = { Helvetica: "Helv", Times: "TiRo", Courier: "Cour" };
 
 function stamp(page, file, data, cx, cy, maxW, maxH) {
   let img;
-  try { img = new m.Image(data ? Buffer.from(data, "base64") : fs.readFileSync(file)); } catch { fail("Image illisible."); }
+  try { img = readImage(file, data); } catch { fail("Image illisible."); }
   const k = Math.min(maxW / img.getWidth(), maxH / img.getHeight());
   const w = img.getWidth() * k, h = img.getHeight() * k;
   const a = page.createAnnotation("Stamp");
