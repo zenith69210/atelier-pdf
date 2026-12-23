@@ -1,1 +1,1 @@
-Améliorations de l'application.
+- Bouton Imprimer dans la barre d'outils.

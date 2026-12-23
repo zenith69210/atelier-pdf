@@ -14,8 +14,8 @@ input[type=color]{width:32px;height:28px;padding:2px;border:1px solid var(--line
 .tab{display:flex;align-items:center;gap:6px;padding:5px 6px 6px 12px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;max-width:230px;cursor:pointer;color:var(--mut)}
 .tab.on{background:var(--card);border-color:var(--line);color:var(--ink)}.tab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tab button{border:0;background:none;padding:0 5px;color:var(--mut)}
-#bar{display:flex;align-items:center;gap:3px;padding:6px 10px;background:var(--card);border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
-#bar button{border-color:transparent;background:none;padding:5px 6px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+#bar{display:flex;align-items:center;gap:2px;padding:6px 8px;background:var(--card);border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+#bar button{border-color:transparent;background:none;padding:5px;display:flex;align-items:center;gap:6px;white-space:nowrap}
 #bar button:hover:not(:disabled){background:var(--soft)}#bar button.on{background:var(--accs);color:var(--acc)}
 #bar svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #bar i{width:1px;height:22px;background:var(--line);margin:0 3px}#bar .grow{flex:1}

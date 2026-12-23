@@ -37,6 +37,7 @@ let cur = null, tool = "select", zoom = 1, sel = null, selText = null, clip = nu
 const opt = { color: "#d92d20", hl: "#ffd400", width: 2, size: 14, fam: "Helvetica", bold: false, italic: false, field: "text", group: null, cert: null };
 
 const ICON = {
+  print: "M7 8V3h10v5M7 17H3V8h18v9h-4M7 14h10v7H7z",
   convert: "M4 8h13l-4-4M20 16H7l4 4", web: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", link: "M10 14l4-4M9 17l-2 2a3.500 3.500 0 0 1-5-5l3-3M15 7l2-2a3.500 3.500 0 0 1 5 5l-3 3", crop: "M7 2v15h15M2 7h15v15", stamp: "M5 20h14M6 16h12v-2c0-2-4-2-4-5 0-1 1-2 1-3a3 3 0 0 0-6 0c0 1 1 2 1 3 0 3-4 3-4 5z",
   word: "M6 3h8l4 4v14H6zM14 3v4h4M8.5 11l1.6 6 1.9-5 1.9 5 1.6-6",
   compare: "M4 4h7v16H4zM13 4h7v16h-7zM6 8h3M6 11h3M15 8h3M15 14h3",
@@ -58,7 +59,7 @@ const TOOLS = [
 function buildBar() {
   const b = $("#bar");
   const btn = (icon, title, on, label, id) => { const x = el("button", { title, "aria-label": title, onclick: on, id: id || "" }, svg(icon)); if (label) x.append(label); return x; };
-  b.append(btn("open", "Ouvrir", () => run("open")), btn("save", "Enregistrer", () => run("save"), null, "b-save"), btn("undo", "Annuler", () => run("undo"), null, "b-undo"), btn("redo", "Rétablir", () => run("redo"), null, "b-redo"), el("i"));
+  b.append(btn("open", "Ouvrir", () => run("open")), btn("save", "Enregistrer", () => run("save"), null, "b-save"), btn("print", "Imprimer", () => run("print")), btn("undo", "Annuler", () => run("undo"), null, "b-undo"), btn("redo", "Rétablir", () => run("redo"), null, "b-redo"), el("i"));
   for (const t of TOOLS) {
     if (!t) { b.append(el("i")); continue; }
     const x = btn(t[1], t[2], () => setTool(t[0]), t[4]); x.dataset.t = t[0]; b.append(x);
