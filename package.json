@@ -39,14 +39,6 @@
       "fr",
       "en"
     ],
-    "fileAssociations": [
-      {
-        "ext": "pdf",
-        "name": "Document PDF",
-        "role": "Editor",
-        "rank": "Alternate"
-      }
-    ],
     "mac": {
       "target": [
         {
@@ -67,7 +59,80 @@
       "category": "public.app-category.productivity",
       "identity": null,
       "hardenedRuntime": false,
-      "artifactName": "Atelier-PDF-${version}-mac-${arch}.${ext}"
+      "artifactName": "Atelier-PDF-${version}-mac-${arch}.${ext}",
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "Document PDF",
+          "role": "Editor",
+          "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "docx",
+            "docm",
+            "dotx",
+            "doc",
+            "rtf",
+            "odt"
+          ],
+          "name": "Document texte",
+          "role": "Viewer",
+          "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "xlsx",
+            "xlsm",
+            "xltx",
+            "csv",
+            "tsv"
+          ],
+          "name": "Classeur",
+          "role": "Viewer",
+          "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "pptx",
+            "pptm",
+            "ppsx",
+            "potx"
+          ],
+          "name": "Présentation",
+          "role": "Viewer",
+          "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "png",
+            "jpg",
+            "jpeg",
+            "gif",
+            "bmp",
+            "tif",
+            "tiff",
+            "webp",
+            "svg"
+          ],
+          "name": "Image",
+          "role": "Viewer",
+          "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "html",
+            "htm",
+            "xhtml",
+            "txt",
+            "epub",
+            "xps"
+          ],
+          "name": "Page ou texte",
+          "role": "Viewer",
+          "rank": "Alternate"
+        }
+      ]
     },
     "win": {
       "target": [
@@ -78,7 +143,15 @@
           ]
         }
       ],
-      "artifactName": "Atelier-PDF-${version}-windows-${arch}.${ext}"
+      "artifactName": "Atelier-PDF-${version}-windows-${arch}.${ext}",
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "Document PDF",
+          "role": "Editor",
+          "rank": "Alternate"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -87,7 +160,8 @@
       "installerLanguages": [
         "fr_FR"
       ],
-      "language": "1036"
+      "language": "1036",
+      "include": "build/installer.nsh"
     }
   },
   "overrides": {

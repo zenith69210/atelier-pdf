@@ -26,3 +26,15 @@ jobs:
           node outils/conformite.mjs copies /tmp/type1.pdf
           /tmp/v/bin/python test/fixtures/valide.py copies/facture-*.pdf
       - run: cd copies && docker run --rm -v "$PWD:/data:ro" -w /data verapdf/cli:latest --flavour 0 --format text -v *.pdf
+  # Vraie installation sous Windows : clic droit déclaré, conversion d'un fichier Word reçu en argument, programmes par défaut inchangés.
+  installation:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx electron-builder --win --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - run: ./outils/installation.ps1
+        shell: pwsh
