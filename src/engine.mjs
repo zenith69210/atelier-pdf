@@ -1,5 +1,7 @@
 // Moteur PDF : toutes les opérations sur les documents, sans interface.
 // Coordonnées : points PDF, origine en haut à gauche de la page affichée.
+import { toPdfa, filter, pdfaLevel, dropPdfa } from "./pdfa.mjs";
+import * as inv from "./facture.mjs";
 import * as m from "mupdf";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +9,7 @@ import crypto from "node:crypto";
 import { families, bestFace, findByPdfName, baseName, rescan, facesIn } from "./fonts.mjs";
 import * as cmpr from "./compare.mjs";
 import { toDocx } from "./word.mjs";
-import { toXlsx } from "./excel.mjs";
+import { toXlsx, tablesOf } from "./excel.mjs";
 import { toPptx } from "./slides.mjs";
 import { officeHtml, pullAnchors } from "./office.mjs";
 import { openP12, signCms, verifyCms, describeCert, createP12 } from "./sign.mjs";
@@ -268,7 +270,7 @@ api.info = ({ id }) => {
   return {
     id, name: e.name, file: e.file, pages, dirty: revOf(e) !== e.savedRev || !!e.security, rev: revOf(e),
     canUndo: d.canUndo(), canRedo: d.canRedo(), readOnly: e.readOnly, signed: sigFields(d).length,
-    encrypted: e.security ? !e.security.remove : e.encrypted,
+    encrypted: e.security ? !e.security.remove : e.encrypted, pdfa: pdfaLevel(d), invoice: !!invoiceFile(d),
   };
 };
 
@@ -2021,6 +2023,37 @@ api.attach = ({ id, files }) => op(id, "Pièce jointe", (d) => {
 api.detach = ({ id, key }) => op(id, "Suppression de pièce jointe", (d) => { d.deleteEmbeddedFile(key); });
 api.saveAttachment = ({ id, key, file }) => { const d = entry(id).doc, ref = d.getEmbeddedFiles()[key] || fail("Pièce jointe introuvable."); writeAtomic(file, Buffer.from(d.getEmbeddedFileContents(ref)?.asUint8Array() || [])); };
 
+// ---------------------------------------------------------------- PDF/A et factures électroniques
+const INVOICE = /^(factur-x|zugferd-invoice|xrechnung)\.xml$/i;
+const invoiceFile = (d) => { try { return attached(d).find(([k, ref]) => INVOICE.test(d.getFilespecParams(ref).filename || k))?.[1] || null; } catch { return null; } };
+const others = (d) => attached(d).flatMap(([k, ref]) => { const p = d.getFilespecParams(ref), b = d.getEmbeddedFileContents(ref); return b && !INVOICE.test(p.filename || k) ? [{ name: p.filename || k, data: Buffer.from(b.asUint8Array().slice()), mime: /^[\w.+-]+\/[\w.+-]+$/.test(p.mimetype || "") ? p.mimetype : undefined }] : []; });
+const unique = (l) => { const s = new Set(); return l.map((f) => { let n = f.name, k = 2; while (s.has(n)) n = `${k++} - ${f.name}`; s.add(n); return { ...f, name: n }; }); };
+/** Copie PDF/A : 2b, ou 3b pour garder les pièces jointes. */
+api.toPdfa = ({ id, file, keep }) => {
+  const e = entry(id); needs(e, "copy", "L'auteur de ce document interdit l'extraction du contenu."); if (file === e.file) fail("Choisissez un autre nom : la copie PDF/A ne remplace pas l'original.");
+  const d = clone(e.doc); try { const files = keep ? unique(others(d)) : [], x = invoiceFile(d), dropped = attached(d).length - files.length; if (x) fail("Cette facture électronique est déjà au format PDF/A-3. Une nouvelle copie perdrait ses données : gardez l'original."); const r = toPdfa(d, { part: files.length ? 3 : 2, files, title: d.getMetaData("info:Title") || e.name.replace(/\.pdf$/i, "") }); writeAtomic(file, r.bytes); return { file, level: files.length ? "3b" : "2b", pages: r.pages, differ: r.differ, replaced: r.replaced, missing: r.missing, dropped, signed: sigFields(d).length > 0 }; }
+  catch (x) { if (x instanceof UserError) throw x; fail(`Conversion en PDF/A impossible : ${x.message}.`); } finally { d.destroy(); }
+};
+const invoiceCall = (fn) => { try { return fn(); } catch (x) { if (x instanceof inv.InvoiceError) fail(x.message); throw x; } };
+api.invoiceTotals = ({ lines, paid }) => invoiceCall(() => inv.totals(lines, paid));
+api.invoiceHtml = ({ data }) => invoiceCall(() => inv.toHtml(inv.prepare(data)));
+/** Préremplit la saisie d'après le texte et les tableaux de la facture ouverte. */
+api.guessInvoice = ({ id }) => {
+  const e = entry(id); if (e.readOnly && !e.doc.hasPermission("copy")) return { lines: [] }; const d = track(clone(e.doc)); try { d.bake(true, true); const n = Math.min(d.countPages(), 20), text = Array.from({ length: n }, (_, i) => d.loadPage(i).toStructuredText("").asText()).join("\n"); let t = []; try { t = tablesOf(Array.from({ length: n }, (_, i) => { const x = wordPage(d, i); x.no = i + 1; return x; })); } catch {} return { ...inv.guess(text, t), text: !!text.trim() }; } finally { releasePages(); d.destroy(); }
+};
+/** Crée la facture Factur-X. `id` : facture ouverte ; `src` : page fabriquée d'après la saisie. */
+api.facturx = ({ id, src, data, file, sure }) => {
+  const v = invoiceCall(() => inv.prepare(data)), e = id ? entry(id) : null; if (e) needs(e, "copy", "L'auteur de ce document interdit l'extraction du contenu."); if (e && file === e.file) fail("Choisissez un autre nom : la facture électronique ne remplace pas l'original.");
+  const d = e ? clone(e.doc) : pdfFrom(fs.readFileSync(src)); try {
+    if (e && !sure) { // les montants lisibles et les données doivent concorder
+      const text = Array.from({ length: d.countPages() }, (_, i) => { const p = d.loadPage(i), t = p.toStructuredText("").asText(); p.destroy(); return t; }).join("\n").replace(/[\s\u00a0\u202f']/g, ""), [a, b] = inv.totals(data.lines).ttc.split("."), sum = [`${a},${b}`, `${a}.${b}`, ...(a.length > 3 ? [`${a.slice(0, -3)}.${a.slice(-3)},${b}`, `${a.slice(0, -3)},${a.slice(-3)}.${b}`] : []), ...(b === "00" ? [a + "€", a + "EUR"] : [])], miss = []; if (!text) return { ask: "Ce PDF ne contient pas de texte : impossible de vérifier que les montants saisis correspondent à l'image. Relisez-les avant de continuer." };
+      if (!sum.some((x) => text.includes(x))) miss.push(`le total TTC de ${a},${b} €`); if (!text.toLowerCase().includes(v.number.toLowerCase())) miss.push(`le numéro ${v.number}`); if (miss.length) return { ask: `Introuvable dans le PDF : ${miss.join(" et ")}. Les données d'une facture électronique doivent être identiques à ce qui est écrit sur la page.` };
+    }
+    const r = toPdfa(d, { part: 3, title: `${v.type === "381" ? "Avoir" : "Facture"} ${v.number}`, files: [{ name: "factur-x.xml", data: Buffer.from(inv.toXml(v), "utf8"), mime: "text/xml", relation: "Alternative", description: "Données de la facture au format Factur-X" }, ...unique(others(d)).map((f) => ({ ...f, relation: "Supplement" }))], facturx: { name: "factur-x.xml", level: "EN 16931", author: v.seller.name } }); writeAtomic(file, r.bytes); return { file, differ: r.differ, replaced: r.replaced };
+  } catch (x) { if (x instanceof UserError) throw x; fail(`Création impossible : ${x.message}.`); } finally { d.destroy(); }
+};
+api.readInvoice = ({ id }) => { const d = entry(id).doc, x = invoiceFile(d) || fail("Ce document ne contient pas de facture électronique."); return invoiceCall(() => inv.readXml(d.getEmbeddedFileContents(x).asUint8Array().slice())); };
+
 // ---------------------------------------------------------------- confidentialité
 
 const luhn = (s) => { let n = 0; [...s.replace(/\D/g, "")].reverse().forEach((c, i) => { let v = +c; if (i % 2) v = v > 4 ? v * 2 - 9 : v * 2; n += v; }); return n % 10 === 0; };
@@ -2091,7 +2124,7 @@ api.nup = ({ id, layout = "2", range, border }) => {
     const dev = w.beginPage([0, 0, W, H]);
     list.slice(s, s + per).forEach((i, k) => {
       if (i == null) return; const p = d.loadPage(i), b = p.getBounds(), z = Math.min(cw / (b[2] - b[0]), ch / (b[3] - b[1])), pw = (b[2] - b[0]) * z, ph = (b[3] - b[1]) * z, x = pad + (k % cols) * (cw + pad) + (layout === "livret" ? (k % 2 ? 0 : cw - pw) : (cw - pw) / 2), y = pad + Math.floor(k / cols) * (ch + pad) + (ch - ph) / 2;
-      const mt = Matrix.concat(Matrix.concat(Matrix.translate(-b[0], -b[1]), Matrix.scale(z, z)), Matrix.translate(x, y)), clip = new m.Path(); clip.rect(x, y, x + pw, y + ph); dev.clipPath(clip, false, Matrix.identity); p.run(dev, mt); dev.popClip();
+      const mt = Matrix.concat(Matrix.concat(Matrix.translate(-b[0], -b[1]), Matrix.scale(z, z)), Matrix.translate(x, y)), clip = new m.Path(); clip.rect(x, y, x + pw, y + ph); dev.clipPath(clip, false, Matrix.identity); const f = filter(dev, clip.getBounds(null, Matrix.identity)); p.run(f, mt); f.close(); dev.popClip();
       if (border) dev.strokePath(clip, new m.StrokeState({ lineWidth: 0.5, lineCap: "Butt", lineJoin: "Miter", miterLimit: 10 }), Matrix.identity, m.ColorSpace.DeviceGray, [0.5], 1);
     });
     w.endPage(); releasePages();
@@ -2186,9 +2219,11 @@ api.save = ({ id, file }) => {
     if (!isDirty(e)) { replaceDoc(e, originalBytes(e), file, pass); return api.info({ id }); }
     op(id, "Retrait des signatures", (d) => { stripSignatures(d); });
   }
+  // Modifié ou chiffré, le document n'a plus le droit de s'annoncer PDF/A.
+  let lost = false; if (pdfaLevel(e.doc) && (isDirty(e) || e.encrypted)) { op(id, "Retrait de la mention PDF/A", (d) => dropPdfa(d)); lost = true; }
   replaceDoc(e, e.doc.saveToBuffer(saveOptions(e)).asUint8Array().slice(), file, pass);
   if (e.security) { e.encrypted = !e.security.remove; e.password = pass; e.security = null; }
-  return api.info({ id });
+  return { ...api.info({ id }), lostPdfa: lost };
 };
 
 api.undo = ({ id }) => { const e = editable(id); if (e.doc.canUndo()) { e.doc.undo(); e.pos = e.doc.getJournal().position; } };

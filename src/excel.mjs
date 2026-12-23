@@ -53,6 +53,11 @@ class Styles {
   xml() { const l = (n, a) => `<${n} count="${a.length}">${a.join("")}</${n}>`; return `${HEAD}<styleSheet xmlns="${NS}">${this.fmts.length ? l("numFmts", this.fmts.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(f)}"/>`)) : ""}${l("fonts", this.fonts)}${l("fills", this.fills)}${l("borders", this.borders)}<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>${l("cellXfs", this.xfs)}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`; }
 }
 
+/** Tableaux d'un document, en lignes de textes. */
+export function tablesOf(pages) {
+  analyse(pages, { running: true }); return pages.flatMap((p) => p.bands.flatMap((b) => b.cols.flat())).filter((b) => b.kind === "table").map((t) => Array.from({ length: t.ys.length - 1 }, (_, j) => { const r = Array(t.xs.length - 1).fill(""); for (const k of t.cells) if (k.row === j) r[k.col] = cellText(k); return r; }));
+}
+
 /** mode : "pages" (une feuille par page), "one" (tout à la suite), "tables" (une feuille par tableau). */
 export function toXlsx(pages, { mode = "pages", lang = "fr-FR", title = "", author = "", date: when = new Date() } = {}) {
   const stats = analyse(pages, { running: mode !== "pages" }), st = new Styles(), sheets = [], names = new Set();

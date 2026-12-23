@@ -108,6 +108,11 @@ function repair(d) {
     for (const k of ["ColorSpace", "CS"]) { const cs = o.get(k); if (cs.isArray()) o.put(k, plain(d, cs)); else if (cs.isDictionary()) { const list = []; cs.forEach((v, key) => list.push([String(key), v])); for (const [key, v] of list) if (v.isArray()) cs.put(key, plain(d, v)); } }
   }
 }
+/** Chaque dessin réutilisé doit nommer lui-même les ressources qu'il emploie. */
+function ownResources(res, seen = new Set()) {
+  const x = res.get("XObject"); if (!x.isDictionary()) return; const forms = []; x.forEach((f) => forms.push(f));
+  for (const f of forms) { if (!f.isStream() || f.get("Subtype").asName() !== "Form" || seen.has(f.asIndirect())) continue; seen.add(f.asIndirect()); if (f.get("Resources").isNull()) f.put("Resources", res); else ownResources(f.get("Resources"), seen); }
+}
 /** Un profil ICC trop récent ou abîmé est remplacé par l'espace standard équivalent. */
 function plain(d, cs) {
   const t = cs.get(0).isName() ? cs.get(0).asName() : ""; if (t === "Indexed") { const b = cs.get(1); if (b.isArray()) cs.put(1, plain(d, b)); return cs; }
@@ -178,6 +183,7 @@ export function toPdfa(src, { part = 2, title, files = [], facturx = null, now =
   try { repair(d); } catch (e) { d.destroy(); if (e.font && !draw.includes(e.font)) return toPdfa(src, { part, title, files, facturx, now, draw: [...draw, e.font] }); throw e; } // police inutilisable : dessinée
   unicode(d, stats.glyphs);
   const goto = (page) => d.formatLinkURI(new m.LinkDestination(0, page, "Fit"));
+  for (let i = 0; i < n; i++) ownResources(d.findPage(i).get("Resources"));
   for (const [i, r, uri, to] of links) { const p = d.loadPage(i); try { p.createLink(r, uri ?? goto(to)); } catch {} p.destroy(); }
   for (let i = 0; i < n; i++) { const a = d.findPage(i).get("Annots"); if (a.isArray()) a.forEach((x) => x.put("F", 4)); }
   const marks = (l) => (l || []).map((k) => ({ title: k.title || "", page: k.page, down: marks(k.down) })), tree = (() => { try { return marks(src.loadOutline()); } catch { return []; } })();

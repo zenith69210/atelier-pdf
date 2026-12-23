@@ -185,6 +185,11 @@ const host = {
   async ask({ message, detail, buttons, type = "question" }) {
     return (await dialog.showMessageBox(win, { type, message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true })).response;
   },
+  /** Coordonnées du vendeur, gardées sur cet ordinateur pour les factures suivantes. */
+  invoiceSeller({ save } = {}) { const f = path.join(app.getPath("userData"), "vendeur.json"); if (save) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(save), { mode: 0o600 }); return save; } try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } },
+  async invoiceNew({ data, file }) {
+    const dir = TEMP(); try { const h = await call("invoiceHtml", { data }); if (!h.ok) return h; const src = path.join(dir, "facture.html"), out = path.join(dir, "facture.pdf"); fs.writeFileSync(src, h.value); const r = await htmlToPdf(src, out); return r.ok ? await call("facturx", { src: out, data, file }) : r; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
   async webToPdf({ url }) {
     const dir = TEMP(); try { const out = path.join(dir, "web.pdf"), r = await webToPdf(url, out); return r.ok ? await call("openNew", { file: out, name: r.value.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 80) + ".pdf" }) : r; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   },
@@ -228,7 +233,7 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ label: "Atelier PDF", submenu: [{ role: "about", label: "À propos d'Atelier PDF" }, cmd("Mises à jour et sécurité…", "updates"), sep, { role: "hide", label: "Masquer" }, { role: "hideOthers", label: "Masquer les autres" }, { role: "unhide", label: "Tout afficher" }, sep, { role: "quit", label: "Quitter" }] }] : []),
     { label: "Fichier", submenu: [
-      cmd("Nouveau document vierge", "new", "CmdOrCtrl+N"), cmd("Ouvrir…", "open", "CmdOrCtrl+O"), { label: "Créer un PDF", submenu: [cmd("Depuis Word, Excel, PowerPoint…", "to-pdf"), cmd("Depuis des images (un seul PDF)…", "from-images"), cmd("Depuis une page web…", "from-web")] }, { label: "Convertir le PDF", submenu: [cmd("En Word…", "export-word"), cmd("En Excel…", "export-excel"), cmd("En PowerPoint…", "export-ppt"), cmd("En images…", "export-images"), cmd("En texte…", "export-text"), sep, cmd("Extraire les images…", "extract-images"), cmd("Exporter les données du formulaire…", "export-form")] }, cmd("Convertir plusieurs fichiers…", "batch"), cmd("Assembler des fichiers…", "merge", "CmdOrCtrl+Shift+M"), sep,
+      cmd("Nouveau document vierge", "new", "CmdOrCtrl+N"), cmd("Ouvrir…", "open", "CmdOrCtrl+O"), { label: "Créer un PDF", submenu: [cmd("Depuis Word, Excel, PowerPoint…", "to-pdf"), cmd("Depuis des images (un seul PDF)…", "from-images"), cmd("Depuis une page web…", "from-web"), sep, cmd("Facture électronique Factur-X…", "facturx-new")] }, { label: "Convertir le PDF", submenu: [cmd("En Word…", "export-word"), cmd("En Excel…", "export-excel"), cmd("En PowerPoint…", "export-ppt"), cmd("En images…", "export-images"), cmd("En texte…", "export-text"), sep, cmd("En PDF/A pour l'archivage…", "pdfa"), cmd("En facture électronique Factur-X…", "facturx"), sep, cmd("Extraire les images…", "extract-images"), cmd("Exporter les données du formulaire…", "export-form")] }, cmd("Convertir plusieurs fichiers…", "batch"), cmd("Assembler des fichiers…", "merge", "CmdOrCtrl+Shift+M"), sep,
       cmd("Enregistrer", "save", "CmdOrCtrl+S"), cmd("Enregistrer sous…", "save-as", "CmdOrCtrl+Shift+S"), cmd("Enregistrer une copie allégée…", "compress"), sep,
       cmd("Plusieurs pages par feuille, livret…", "nup"), cmd("Imprimer…", "print", "CmdOrCtrl+P"), sep, cmd("Fermer le document", "close", "CmdOrCtrl+W"),
       ...(mac ? [] : [sep, { role: "quit", label: "Quitter" }]) ] },
