@@ -39,6 +39,7 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 - `src/pdfa.mjs`, `src/type1.mjs` : copies PDF/A-2b et 3b, conversion des anciennes polices
 - `src/facture.mjs` : factures Factur-X (calculs, règles françaises, XML, lecture)
 - `outils/conformite.mjs`, `test/fixtures/valide.py` : fichiers soumis à veraPDF et aux règles officielles Factur-X
+- `src/sheets.mjs` : mise en page d'impression (plusieurs pages, livret, affiche, recto verso)
 - `src/ocr.mjs` : reconnaissance de texte hors ligne (Tesseract, français et anglais)
 - `src/main.js`, `src/preload.js` : fenêtre, menus, fichiers, impression
 - `src/ui/` : interface
@@ -49,6 +50,7 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 - Word vers PDF : les notes de bas de page sont placées en fin de document. Les images EMF, WMF et TIFF ne sont pas reprises.
 - PDF/A : niveaux 2b et 3b, contrôlés avec veraPDF. Les niveaux a et u, qui demandent un balisage ou un codage complets, ne sont pas proposés. Les signatures électroniques ne passent pas dans la copie.
 - Factur-X : factures et avoirs en euros, profil EN 16931. Les remises se saisissent en lignes de quantité négative. L'application crée et lit les factures mais ne les transmet pas : il faut une plateforme agréée.
+- Impression : sur Mac, envoi direct à l'imprimante ; sous Windows, pages envoyées en image à 300 ou 600 ppp.
 - Pas de contrôle avant impression professionnelle ni d'envoi de demandes de signature en ligne.
 - L'application n'est pas signée auprès d'Apple ni de Microsoft : un avertissement s'affiche à la première ouverture.
 

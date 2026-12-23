@@ -1,1 +1,1 @@
-- Bouton Imprimer dans la barre d'outils.
+Fenêtre d'impression complète avec aperçu : recto verso, choix des pages, noir et blanc, plusieurs pages par feuille, livret, affiche.

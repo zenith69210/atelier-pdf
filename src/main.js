@@ -200,21 +200,34 @@ const host = {
     if (mac) { win.setDocumentEdited(!!dirty); win.setRepresentedFilename(file || ""); }
   },
   quit: () => { closing = true; win.destroy(); app.quit(); },
-  // Impression : chaque page est rendue en image haute définition puis envoyée au dialogue du système.
-  async print({ id }) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-print-"));
-    const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  /** Imprimantes installées et ce qu'elles savent faire. */
+  async printers() {
+    const list = await win.webContents.getPrintersAsync().catch(() => []);
+    if (!mac) return list.map((p) => ({ name: p.name, label: p.displayName || p.name }));
+    const sys = (c, ...a) => new Promise((r) => execFile(c, a, { timeout: 8000 }, (e, out) => r(e ? "" : out))), def = (await sys("/usr/bin/lpstat", "-d")).trim().split(/[\s:]+/).pop();
+    return Promise.all((await sys("/usr/bin/lpstat", "-e")).split("\n").map((x) => x.trim()).filter(Boolean).map(async (name) => {
+      const opt = {}; for (const l of (await sys("/usr/bin/lpoptions", "-p", name, "-l")).split("\n")) { const x = /^([\w-]+)\/[^:]*:\s*(.*)$/.exec(l); if (x) opt[x[1]] = x[2].split(/\s+/).filter(Boolean); }
+      const vals = (k) => (opt[k] || []).map((v) => v.replace(/^\*/, "")); return { name, label: list.find((p) => p.name === name)?.displayName || name.replace(/_/g, " "), isDefault: name === def, known: Object.keys(opt).length > 0, duplex: vals("Duplex").length > 1, color: vals("ColorModel").some((v) => /rgb|cmy|color/i.test(v)), papers: vals("PageSize"), trays: vals("InputSlot"), gray: vals("ColorModel").find((v) => /gray|mono|black/i.test(v)), high: vals("cupsPrintQuality").includes("High") };
+    }));
+  },
+  printPrefs({ save } = {}) { const f = path.join(app.getPath("userData"), "impression.json"); if (save) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(save)); return save; } try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } },
+  /** Envoi à l'imprimante. `system` ouvre en plus la fenêtre du système, avec les réglages propres à l'imprimante. */
+  async print({ id, o = {}, printer, system }) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-print-")), copies = Math.min(999, Math.max(1, parseInt(o.copies, 10) || 1)); let w;
     try {
-      const info = (await call("info", { id })).value;
-      const r = await call("exportImages", { id, dir, format: "jpg", dpi: 200, base: "p", printing: true });
-      if (!r.ok) return r;
-      const land = info.pages[0].w > info.pages[0].h;
-      fs.writeFileSync(path.join(dir, "p.html"), `<!doctype html><style>@page{margin:0}body{margin:0}div{height:100vh;display:flex;align-items:center;justify-content:center;break-after:page;overflow:hidden}div:last-child{break-after:auto}img{max-width:100%;max-height:100%}</style>` +
-        r.value.files.map((f) => `<div><img src="${encodeURIComponent(path.basename(f))}"></div>`).join(""));
+      const direct = mac && !system, r = await call("printFiles", { id, o, dir, pdf: direct }); if (!r.ok) return r; const v = r.value, name = (await call("info", { id })).value.name;
+      if (direct) {
+        const p = (await host.printers()).find((x) => x.name === printer?.name) || null; if (!p) return { ok: false, user: true, error: "Cette imprimante n'est plus disponible." };
+        const a = ["-d", p.name, "-n", String(copies), "-t", name, "-o", "print-scaling=none", "-o", "sides=" + ({ long: "two-sided-long-edge", court: "two-sided-short-edge" }[v.duplex] || "one-sided"), "-o", "collate=" + (o.collate !== false), "-o", "media=" + (p.papers.includes(o.paper) || !p.papers.length ? o.paper || "A4" : `Custom.${Math.round(v.w)}x${Math.round(v.h)}`)];
+        if (o.gray && p.gray) a.push("-o", "ColorModel=" + p.gray, "-o", "print-color-mode=monochrome"); if (o.tray && p.trays.includes(o.tray)) a.push("-o", "InputSlot=" + o.tray); if (o.quality === "haute" && p.high) a.push("-o", "cupsPrintQuality=High");
+        const err = await new Promise((done) => execFile((!app.isPackaged && process.env.ATELIER_LP) || "/usr/bin/lp", [...a, "--", ...v.files], { timeout: 60000 }, (e, _o, se) => done(e ? se.trim() || e.message : null))); return err ? { ok: false, user: true, error: "Impression impossible : " + err } : { ok: true, value: { papers: v.papers * copies, printer: p.label } };
+      }
+      const mm = (x) => (x / 72 * 25.4).toFixed(2); w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+      fs.writeFileSync(path.join(dir, "p.html"), `<!doctype html><style>@page{margin:0;size:${mm(v.w)}mm ${mm(v.h)}mm}body{margin:0}img{display:block;width:100vw;height:100vh;break-after:page}img:last-child{break-after:auto}</style>` + v.files.map((f) => `<img src="${encodeURIComponent(path.basename(f))}">`).join(""));
       await w.loadFile(path.join(dir, "p.html"));
-      return await new Promise((done) => w.webContents.print({ landscape: land, margins: { marginType: "none" } }, (ok, why) =>
-        done(ok || /cancel/i.test(why) ? { ok: true } : { ok: false, user: true, error: "Impression impossible : " + why })));
-    } finally { w.destroy(); fs.rmSync(dir, { recursive: true, force: true }); }
+      const opt = { silent: !system, printBackground: true, landscape: false, margins: { marginType: "none" }, pageSize: { width: Math.round(v.w / 72 * 25400), height: Math.round(v.h / 72 * 25400) }, copies, collate: o.collate !== false, color: !o.gray, duplexMode: { long: "longEdge", court: "shortEdge" }[v.duplex] || "simplex", ...(printer?.name ? { deviceName: printer.name } : {}) };
+      return await new Promise((done) => w.webContents.print(opt, (ok, why) => done(ok ? { ok: true, value: { papers: v.papers * copies, printer: system ? "" : printer?.label } } : /cancel/i.test(why) ? { ok: true, value: null } : { ok: false, user: true, error: "Impression impossible : " + why })));
+    } finally { w?.destroy(); fs.rmSync(dir, { recursive: true, force: true }); }
   },
 };
 for (const k in host) ipcMain.handle("host:" + k, (_e, a) => host[k](a));

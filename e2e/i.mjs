@@ -1,7 +1,12 @@
-// Bouton Imprimer : la vraie fenêtre d'impression est remplacée par un témoin.
-import {start} from "./lib.mjs";const {e,w,W,shot,toasts,open,end,SP}=await start("i"+(process.argv[4]?"p":""));
-await e.evaluate(({app})=>{globalThis.__p=[];app.on("web-contents-created",(_x,c)=>{c.print=(o,cb)=>{globalThis.__p.push(o);cb(true,"")}})});
-const line=async()=>w.$$eval("#bar button",a=>new Set(a.map(x=>x.offsetTop)).size);
-await open(SP+"/x-source.pdf");await shot("i1");console.log("bouton",await w.locator('#bar button[title="Imprimer"]').count(),"lignes de la barre",await line());
-await w.click('#bar button[title="Imprimer"]');await W(2500);await toasts("après");console.log("impressions lancées",await e.evaluate(()=>globalThis.__p.length));
-await e.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(x=>x.isVisible()).setSize(1100,700));await W(400);console.log("à 1100 px, lignes",await line());await end();
+// Fenêtre d'impression. ATELIER_LP doit désigner un témoin : rien ne part à l'imprimante.
+import {start} from "./lib.mjs";import fs from "fs";if(!process.env.ATELIER_LP||process.argv[4])throw new Error("témoin d'impression absent");
+const {e,w,W,shot,cmd,toasts,open,end,SP}=await start("i");const S=(l,v)=>w.locator("dialog label.f:visible",{has:w.locator("span",{hasText:new RegExp("^"+l+"$")})}).locator("select").first().selectOption(v),T=(l,v)=>w.locator("dialog label.f:visible",{has:w.locator("span",{hasText:l})}).locator("input").first().fill(v),C=l=>w.click(`dialog label.c:has-text("${l}")`);
+const info=async t=>{await W(700);console.log(t,"|",await w.textContent(".pnav span"),"|",await w.textContent(".pprev p"))},go=async t=>{await w.click("dialog button[type=submit]");await W(2500);console.log(t,await w.locator("dialog[open]").count()?"ERR "+await w.textContent("dialog .err"):"envoyé",fs.readFileSync(process.env.ATELIER_LP_LOG,"utf8").trim().split("\n").at(-1).replace(/ -- .*/,""))};
+const line=()=>w.$$eval("#bar button",a=>new Set(a.map(x=>x.offsetTop)).size);
+await open(SP+"/x-long.pdf");console.log("barre",await line());await w.click('#bar button[title="Imprimer"]');await W(1500);await info("défaut");await shot("p1");
+console.log("options",await w.$$eval("dialog select",a=>a.filter(x=>x.offsetParent).map(x=>[...x.options].map(o=>o.text).join("/"))));
+await S("Faces","long");await T("Copies","2");await info("recto verso x2");await go("1");await toasts("t1");
+await cmd("print",1500);await S("Imprimer","plage");await info("plage vide");await T("Pages, par","2-3, 5");await info("plage");await C("Noir et blanc");await S("Disposition","plusieurs");await S("Pages par feuille","4");await C("Cadre");await info("4 par feuille");await shot("p2");await go("2");
+await cmd("print",1500);await S("Disposition","livret");await info("livret");await shot("p3");await w.click('dialog [aria-label="Feuille suivante"]');await info("verso");await go("3");
+await cmd("print",1500);await S("Disposition","affiche");await S("Imprimer","active");await info("affiche");await shot("p4");await w.keyboard.press("Escape");await W(300);
+await cmd("print",1500);await S("Taille","echelle");await T("Échelle","50");await info("50 %");await S("Papier","A5");await info("A5");console.log("noir et blanc retenu",await w.isChecked('dialog label.c:has-text("Noir et blanc") input'));await w.keyboard.press("Escape");await end();

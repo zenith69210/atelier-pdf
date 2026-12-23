@@ -2,6 +2,7 @@
 // Coordonnées : points PDF, origine en haut à gauche de la page affichée.
 import { toPdfa, filter, pdfaLevel, dropPdfa } from "./pdfa.mjs";
 import * as inv from "./facture.mjs";
+import { plan } from "./sheets.mjs";
 import * as m from "mupdf";
 import fs from "node:fs";
 import path from "node:path";
@@ -2289,6 +2290,44 @@ function shrink(pix, nw, nh) {
   for (let y = 0; y < nh; y++) dst.set(acc.subarray(y * nw * nc, (y + 1) * nw * nc), y * ds);
   return out;
 }
+
+/** Feuilles à imprimer, selon les réglages de la fenêtre d'impression. */
+function printPlan(id, o) {
+  const e = entry(id); needs(e, "print", "L'auteur de ce document interdit l'impression."); const d = e.doc, n = d.countPages(), pages = Array.from({ length: n }, (_, i) => { const p = d.loadPage(i), b = p.getBounds(); p.destroy(); return { w: b[2] - b[0], h: b[3] - b[1] }; });
+  const list = o.which === "active" ? [Math.min(n - 1, o.page | 0)] : o.which === "choisies" ? (o.pages || []).filter((i) => i >= 0 && i < n) : o.which === "plage" ? (String(o.range || "").trim() ? parseRange(o.range, n) : fail("Indiquez les pages à imprimer. Exemple : 1-3, 5, 8-")) : parseRange("", n);
+  let r; try { r = plan(pages, list, o); } catch (x) { fail(x.message); } if (!r.sides.length) fail("Aucune page à imprimer avec ces réglages."); return { ...r, d };
+}
+function drawSide(d, side, dev, base, o, vector) {
+  for (const it of side.items) {
+    const p = d.loadPage(it.page), b = p.getBounds(), mt = Matrix.concat(Matrix.concat(Matrix.concat(Matrix.translate(-b[0], -b[1]), Matrix.scale(it.z, it.z)), Matrix.translate(it.x, it.y)), base), [x0, y0, x1, y1] = it.box, clip = new m.Path(); clip.rect(x0, y0, x1, y1); dev.clipPath(clip, false, base);
+    const f = vector ? filter(dev, clip.getBounds(null, base)) : dev;
+    if (o.what === "document") { p.runPageContents(f, mt); p.runPageWidgets(f, mt); } else if (o.what === "tampons") { p.runPageContents(f, mt); for (const a of p.getAnnotations()) if (a.getType() === "Stamp") a.run(f, mt); p.runPageWidgets(f, mt); } else if (o.what === "champs") p.runPageWidgets(f, mt); else p.run(f, mt);
+    if (vector) f.close(); dev.popClip();
+    const pen = (path, w) => dev.strokePath(path, new m.StrokeState({ lineWidth: w, lineCap: "Butt", lineJoin: "Miter", miterLimit: 10 }), base, m.ColorSpace.DeviceGray, [0.4], 1);
+    if (it.border) pen(clip, 0.5); if (it.marks) { const q = new m.Path(); for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { const h = x === x0 ? -1 : 1, v = y === y0 ? -1 : 1; q.moveTo(x + 2 * h, y); q.lineTo(x + 10 * h, y); q.moveTo(x, y + 2 * v); q.lineTo(x, y + 10 * v); } pen(q, 0.5); }
+    releasePages();
+  }
+}
+/** Aperçu d'une feuille, dans le sens de la lecture. */
+api.printPreview = ({ id, o = {}, side = 0, width = 300 }) => {
+  const r = printPlan(id, o), i = Math.max(0, Math.min(side, r.sides.length - 1)), s = r.sides[i], [w, h] = s.land ? [r.H, r.W] : [r.W, r.H], z = width / Math.max(w, h), pix = new m.Pixmap(o.gray ? m.ColorSpace.DeviceGray : m.ColorSpace.DeviceRGB, [0, 0, Math.round(w * z), Math.round(h * z)], false); pix.clear(255);
+  const dev = new m.DrawDevice(Matrix.identity, pix); drawSide(r.d, s, dev, Matrix.scale(z, z), o); dev.close(); const png = Buffer.from(pix.asPNG()); pix.destroy();
+  return { png: "data:image/png;base64," + png.toString("base64"), w, h, side: i, sides: r.sides.length, papers: r.papers, duplex: r.duplex, zoom: s.items[0]?.z ?? null };
+};
+/** Fichiers à envoyer à l'imprimante. Le papier est toujours en hauteur : le contenu couché est tourné, le recto verso reste donc prévisible. */
+api.printFiles = ({ id, o = {}, dir, pdf }) => {
+  const r = printPlan(id, o), { W, H, d } = r, turn = (s) => (s.land ? [0, 1, -1, 0, W, 0] : Matrix.identity), out = { duplex: r.duplex, papers: r.papers, w: W, h: H };
+  if (pdf && !o.image && !o.gray) {
+    const buf = new m.Buffer(), w = new m.DocumentWriter(buf, "pdf", "compress"); for (const s of r.sides) { const dev = w.beginPage([0, 0, W, H]); drawSide(d, s, dev, turn(s), o, true); w.endPage(); } w.close(); const f = path.join(dir, "impression.pdf"); fs.writeFileSync(f, buf.asUint8Array()); return { ...out, files: [f] };
+  }
+  const dpi = o.quality === "haute" ? 600 : 300, z = dpi / 72, files = [], buf = pdf ? new m.Buffer() : null, w = pdf ? new m.DocumentWriter(buf, "pdf", "compress") : null;
+  r.sides.forEach((s, i) => {
+    const pix = new m.Pixmap(o.gray ? m.ColorSpace.DeviceGray : m.ColorSpace.DeviceRGB, [0, 0, Math.round(W * z), Math.round(H * z)], false); pix.clear(255); const dev = new m.DrawDevice(Matrix.identity, pix); drawSide(d, s, dev, Matrix.concat(turn(s), Matrix.scale(z, z)), o); dev.close(); const jpg = pix.asJPEG(92); pix.destroy();
+    if (pdf) { const im = new m.Image(jpg), pd = w.beginPage([0, 0, W, H]); pd.fillImage(im, [W, 0, 0, H, 0, 0], 1); w.endPage(); im.destroy(); } else { const f = path.join(dir, `p${String(i + 1).padStart(5, "0")}.jpg`); fs.writeFileSync(f, jpg); files.push(f); }
+  });
+  if (pdf) { w.close(); const f = path.join(dir, "impression.pdf"); fs.writeFileSync(f, buf.asUint8Array()); files.push(f); }
+  return { ...out, files };
+};
 
 api.exportImages = ({ id, dir, format = "png", dpi = 150, range, base, printing }) => {
   const e = entry(id), files = [];
