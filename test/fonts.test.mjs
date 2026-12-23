@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import * as m from "mupdf"; import api from "../src/engine.mjs";
 const dir = process.env.ATELIER_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "atelier-p-")); const F = (n) => path.join(dir, n);
-const chrome = new URL("./fixtures/chrome.pdf", import.meta.url).pathname.replaceAll("%20", " ");
+const chrome = fileURLToPath(new URL("./fixtures/chrome.pdf", import.meta.url)).replaceAll("%20", " ");
 const list = api.fonts(), names = list.map((x) => x.name), mac = process.platform === "darwin";
 const line = (id, t) => api.lines({ id, page: 0 }).find((x) => x.text.includes(t));
 const edit = (id, t, o) => { const l = line(id, t); return api.editLine({ id, page: 0, index: l.index, original: l.text, ...o }); };

@@ -1,0 +1,27 @@
+# À chaque envoi : tests sur Windows et Mac, puis validation des PDF/A par veraPDF, le validateur de référence.
+name: Contrôle
+on: { push: { branches: ["**"] } }
+permissions: { contents: read }
+concurrency: { group: "controle-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  tests:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+  conformite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q reportlab factur-x saxonche
+          /tmp/v/bin/python test/fixtures/type1.py /tmp/type1.pdf
+          node outils/conformite.mjs copies /tmp/type1.pdf
+      - run: cd copies && docker run --rm -v "$PWD:/data:ro" -w /data verapdf/cli:latest --flavour 0 --format text -v *.pdf

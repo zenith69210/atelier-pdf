@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import * as m from "mupdf"; import api, { parseRange } from "../src/engine.mjs";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-")); const F = (n) => path.join(dir, n);
-const chrome = new URL("./fixtures/chrome.pdf", import.meta.url).pathname.replaceAll("%20", " ");
+const chrome = fileURLToPath(new URL("./fixtures/chrome.pdf", import.meta.url)).replaceAll("%20", " ");
 const txt = (id) => api.text({ id });
 const px = (id, page = 0, scale = 1) => api.render({ id, page, scale });
 const diffPx = (a, b) => { let n = 0; for (let i = 0; i < a.data.length; i += 4) if (Math.abs(a.data[i] - b.data[i]) > 60) n++; return n; };

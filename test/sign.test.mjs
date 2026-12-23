@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import api from "../src/engine.mjs";
 const dir = process.env.ATELIER_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "atelier-s-")); const F = (n) => path.join(dir, n);
-const chrome = new URL("./fixtures/chrome.pdf", import.meta.url).pathname.replaceAll("%20", " ");
+const chrome = fileURLToPath(new URL("./fixtures/chrome.pdf", import.meta.url)).replaceAll("%20", " ");
 const cert = F("a.p12"), cert2 = F("b.p12"), password = "test-only-1234", R = [300, 200, 520, 270];
 api.createCert({ file: cert, name: "Élodie Dupont", org: "Société d'essai", email: "e@example.test", password }); api.createCert({ file: cert2, name: "Zoé Martin", password });
 const sign = (id, n, o = {}) => api.sign({ id, file: F(n), cert, password, page: 0, rect: R, reason: "Accord", location: "Lyon", ...o });

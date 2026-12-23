@@ -1,6 +1,7 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import zlib from "node:zlib";
 import * as m from "mupdf"; import api from "../src/engine.mjs";
-const dir = process.env.ATELIER_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "atelier-w-")), F = (n) => path.join(dir, n), fix = (n) => new URL("./fixtures/" + n, import.meta.url).pathname.replaceAll("%20", " ");
+const dir = process.env.ATELIER_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "atelier-w-")), F = (n) => path.join(dir, n), fix = (n) => fileURLToPath(new URL("./fixtures/" + n, import.meta.url)).replaceAll("%20", " ");
 function unzip(file) { // lit le répertoire central
   const b = fs.readFileSync(file), out = {}, e = b.lastIndexOf(Buffer.from([80, 75, 5, 6])); let at = b.readUInt32LE(e + 16);
   for (let i = 0; i < b.readUInt16LE(e + 10); i++) { const n = b.readUInt16LE(at + 28), name = b.toString("utf8", at + 46, at + 46 + n), o = b.readUInt32LE(at + 42), z = b.readUInt32LE(at + 20), s = o + 30 + b.readUInt16LE(o + 26) + b.readUInt16LE(o + 28), raw = zlib.inflateRawSync(b.subarray(s, s + z)); assert.equal(zlib.crc32(raw), b.readUInt32LE(at + 16)); out[name] = /\.(xml|rels)$/.test(name) ? raw.toString() : raw; at += 46 + n + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32); }

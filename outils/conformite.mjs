@@ -1,0 +1,5 @@
+// Prépare dans un dossier des copies PDF/A à soumettre à un validateur indépendant (veraPDF). `node outils/conformite.mjs dossier [autres.pdf…]`
+import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import * as m from "mupdf"; import { toPdfa } from "../src/pdfa.mjs"; import { pieges } from "../test/fixtures/pieges.mjs";
+const [, , out, ...more] = process.argv, fix = fileURLToPath(new URL("../test/fixtures/", import.meta.url)); fs.mkdirSync(out, { recursive: true });
+const list = [["pieges", pieges()], ...["riche", "contrat-1", "chrome"].map((n) => [n, fs.readFileSync(fix + n + ".pdf")]), ...more.map((f) => [path.basename(f, ".pdf"), fs.readFileSync(f)])];
+for (const [n, b] of list) for (const part of [2, 3]) { const s = m.Document.openDocument(b, "application/pdf"), r = toPdfa(s, { part, files: part === 3 ? [{ name: "données é.csv", data: Buffer.from("a;b\n1;2\n"), mime: "text/csv", relation: "Source" }] : [] }); fs.writeFileSync(path.join(out, `${n}-${part}b.pdf`), r.bytes); console.log(n, part, r.pages, "pages", r.differ.length ? "à relire : " + r.differ.map((i) => i + 1) : ""); }

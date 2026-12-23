@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import * as m from "mupdf"; import api from "../src/engine.mjs"; import { recognize, stop } from "../src/ocr.mjs";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atelier-ocr-")); const F = (n) => path.join(dir, n);
-const chrome = new URL("./fixtures/chrome.pdf", import.meta.url).pathname.replaceAll("%20", " ");
+const chrome = fileURLToPath(new URL("./fixtures/chrome.pdf", import.meta.url)).replaceAll("%20", " ");
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 // Faux scan : page rendue en image, inclinée de `deg`, avec du bruit.
 function scan(name, deg = 0) {

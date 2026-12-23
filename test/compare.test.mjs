@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import * as m from "mupdf"; import api from "../src/engine.mjs"; import { order, align, keyOf } from "../src/compare.mjs";
 const dir = process.env.ATELIER_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "atelier-c-")); const F = (n) => path.join(dir, n);
-const chrome = new URL("./fixtures/chrome.pdf", import.meta.url).pathname.replaceAll("%20", " ");
+const chrome = fileURLToPath(new URL("./fixtures/chrome.pdf", import.meta.url)).replaceAll("%20", " ");
 const open = () => api.open({ file: chrome }).id;
 const edit = (id, t, o) => { const l = api.lines({ id, page: 0 }).find((x) => x.text.includes(t)); return api.editLine({ id, page: 0, index: l.index, original: l.text, text: l.text, ...o }); };
 const all = (a, b) => { const r = api.compare({ a, b }); r.rows.forEach((_, row) => r.changes.push(...api.compareImages({ row }))); return r; };
@@ -53,11 +54,11 @@ test("pages numérisées sans texte", () => {
   assert.deepEqual(brief(r).map((x) => x[0]), ["image"]); assert.deepEqual(r.scans, [1, 1]);
 });
 test("contrat à deux colonnes, texte inséré : rien que les vrais changements", () => {
-  const f = (n) => api.open({ file: new URL(`./fixtures/contrat-${n}.pdf`, import.meta.url).pathname.replaceAll("%20", " ") }).id, r = all(f(1), f(2));
+  const f = (n) => api.open({ file: fileURLToPath(new URL(`./fixtures/contrat-${n}.pdf`, import.meta.url)).replaceAll("%20", " ") }).id, r = all(f(1), f(2));
   assert.deepEqual(r.changes.map((c) => c.type), ["add", "mod", "mod"], JSON.stringify(brief(r))); assert.match(r.changes[0].after, /^SAUF ACCORD .* DE RÉ.?CEPTION$/); assert.deepEqual([r.changes[1].after, r.changes[2].before, r.changes[2].after], ["soixante jours", "000", "250"]);
 });
 test("cadre vraiment modifié, texte décalé autour", () => {
-  const f = new URL("./fixtures/contrat-2.pdf", import.meta.url).pathname.replaceAll("%20", " "), b = api.open({ file: f }).id; api.addAnnot({ id: b, page: 3, type: "Line", line: [[70, 605], [250, 605]], color: "#000000" });
+  const f = fileURLToPath(new URL("./fixtures/contrat-2.pdf", import.meta.url)).replaceAll("%20", " "), b = api.open({ file: f }).id; api.addAnnot({ id: b, page: 3, type: "Line", line: [[70, 605], [250, 605]], color: "#000000" });
   const r = all(api.open({ file: f.replace("-2.pdf", "-1.pdf") }).id, b); assert.ok(r.changes.some((c) => c.type === "image" && c.a[0].page === 3), JSON.stringify(brief(r)));
 });
 test("rapport PDF", () => {
