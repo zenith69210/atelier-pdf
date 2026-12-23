@@ -13,7 +13,7 @@ Application de bureau Mac et Windows pour créer, convertir, modifier et assembl
 
 `npm run maj` met à jour les composants, contrôle les failles, lance les tests, fabrique les installateurs et signe `dist/maj.json`. Il s'arrête à la première anomalie. Publiez ensuite le contenu de `dist/` à l'adresse `feed`, en https.
 
-`.github/workflows/maj.yml` fait la même chose chaque lundi sur GitHub, et publie si un composant a changé. La clé y est enregistrée dans le secret `CLE_MAJ`.
+`.github/workflows/maj.yml` fait la même chose chaque lundi sur GitHub, et publie si un composant a changé. La clé y est enregistrée dans le secret `CLE_MAJ`. `.github/workflows/relance.yml` relance les exécutions que GitHub abandonne faute de machine libre, jusqu'à 12 essais ; un vrai échec n'est pas relancé.
 
 **`cles/maj-privee.pem` est la clé de vos mises à jour.** Gardez-en une copie en lieu sûr et ne la donnez à personne : qui la possède peut faire installer ce qu'il veut, et sans elle les applications déjà installées refuseront toute mise à jour.
 

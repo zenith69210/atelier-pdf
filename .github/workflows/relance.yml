@@ -1,0 +1,28 @@
+# Relance un contrôle ou une publication que GitHub a abandonné faute de machine libre. Un vrai échec n'est jamais relancé.
+name: Relance
+on:
+  workflow_run: { workflows: ["Mise à jour hebdomadaire", "Contrôle"], types: [completed] }
+  # Rattrapage du lundi, si le signal ci-dessus n'est pas arrivé.
+  schedule: [{ cron: "47 5,7,9,12,15,18 * * 1" }]
+  workflow_dispatch:
+permissions: { actions: write, checks: read }
+concurrency: relance
+jobs:
+  relancer:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ github.event.workflow_run.id }}" }
+        run: |
+          R="repos/$GITHUB_REPOSITORY"; [ -n "$RUN" ] || RUN=$(gh api "$R/actions/workflows/maj.yml/runs?per_page=1" -q '.workflow_runs[0].id // empty')
+          [ -n "$RUN" ] || exit 0
+          IFS='|' read -r etat fin essai <<< "$(gh api "$R/actions/runs/$RUN" -q '[.status,(.conclusion//""),(.run_attempt|tostring)]|join("|")')"
+          echo "Exécution $RUN : $etat $fin, essai $essai"
+          if [ "$etat" != completed ] || [ "$fin" = success ]; then echo "Rien à relancer."; exit 0; fi
+          if [ "$essai" -ge 12 ]; then echo "Déjà 12 essais : abandon."; exit 0; fi
+          rates=0; machine=0
+          for j in $(gh api "$R/actions/runs/$RUN/attempts/$essai/jobs?per_page=100" -q '.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out").id'); do
+            rates=$((rates+1)); if gh api "$R/check-runs/$j/annotations" -q '.[].message' | grep -q "not acquired by Runner"; then machine=$((machine+1)); fi
+          done
+          echo "$rates étape(s) non réussie(s), dont $machine faute de machine."
+          if [ "$rates" -gt 0 ] && [ "$rates" -eq "$machine" ]; then gh api -X POST "$R/actions/runs/$RUN/rerun-failed-jobs" && echo "Relancé."; else echo "Vrai échec ou annulation volontaire : pas de relance."; fi
