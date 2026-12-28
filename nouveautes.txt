@@ -1,1 +1,1 @@
-Sur Mac, clic droit sur un fichier Word, Excel, PowerPoint ou une photo > « Convertir en PDF avec Atelier PDF » : le PDF est créé à côté du fichier. Photos d'iPhone (.heic) acceptées. Correction : une photo prise en tournant l'appareil n'arrive plus couchée.
+Composants mis à jour : node-forge 1.5.0.
