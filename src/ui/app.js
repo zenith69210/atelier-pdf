@@ -23,7 +23,7 @@ async function api(fn, args) {
   throw e;
 }
 function toast(msg, { err, action, run } = {}) {
-  const t = el("div", { className: "toast" + (err ? " err" : "") }, el("span", { textContent: msg }));
+  const t = el("div", { className: "toast" + (err ? " err" : action === "Annuler" ? " undo" : "") }, el("span", { textContent: msg }));
   if (action) t.append(el("button", { textContent: action, onclick: () => { t.remove(); run(); } }));
   $("#toasts").append(t);
   setTimeout(() => t.remove(), err ? 7000 : 4500);
@@ -44,12 +44,15 @@ const ICON = {
   open: "M3 6h6l2 2h10v11H3z", save: "M5 3h11l4 4v14H5zM8 3v6h7V3M8 21v-7h8v7", undo: "M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3", redo: "m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10h3",
   select: "m6 3 12 9-5.5 1L15 20l-2.500 1-2.500-7L6 17z", edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", text: "M5 6V4h14v2M12 4v16M9 20h6", image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.500 9h.01", sign: "M3 17c3-9 6-12 7-9s-4 9-1 9 4-5 6-5 0 5 2 5 2-1 4-2M3 21h18",
   hl: "m9 15-3 3v2h5l1.500-1.500M9 15l9-11 4 4-10 9z", under: "M7 4v7a5 5 0 0 0 10 0V4M5 20h14", strike: "M4 12h16M16 7c-1-2-7-3-8 0-.500 2 1 3 4 4M8 16c1 3 8 3 8-1", note: "M4 4h16v12H10l-4 4v-4H4z",
-  square: "M4 6h16v12H4z", circle: "M12 5c5 0 9 3 9 7s-4 7-9 7-9-3-9-7 4-7 9-7z", line: "M5 19 19 5", arrow: "M5 19 19 5M10 5h9v9", ink: "M3 18c4 0 3-11 7-11s1 10 5 10 3-6 6-6", redact: "M3 8h18v8H3zM6 8v8M10 8v8M14 8v8M18 8v8", find: "M10.500 4a6.500 6.500 0 1 1 0 13 6.500 6.500 0 0 1 0-13zM15.500 15.500 21 21", cert: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 11.500l2 2 4-4", field: "M3 7h18v10H3zM7 10v4M6 10h2M6 14h2", ocr: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 12h8M8 15h5", merge: "M4 4h9v9H4zM11 13v7h9v-9h-7",
+  square: "M4 6h16v12H4z", circle: "M12 5c5 0 9 3 9 7s-4 7-9 7-9-3-9-7 4-7 9-7z", line: "M5 19 19 5", arrow: "M5 19 19 5M10 5h9v9", ink: "M3 18c4 0 3-11 7-11s1 10 5 10 3-6 6-6", redact: "M3 8h18v8H3zM6 8v8M10 8v8M14 8v8M18 8v8", grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", rotl: "M4 5v5h5M4.500 10a8 8 0 1 1-.500 4", rotr: "M20 5v5h-5M19.500 10a8 8 0 1 0 .500 4", dup: "M8 8h12v12H8zM4 16V4h12",
+  tl: "M4 6h16M4 10h10M4 14h16M4 18h10", tc: "M4 6h16M7 10h10M4 14h16M7 18h10", tr: "M4 6h16M10 10h10M4 14h16M10 18h10", tj: "M4 6h16M4 10h16M4 14h16M4 18h16",
+  al: "M4 3v18M7 6h13v4H7zM7 14h8v4H7z", ac: "M12 3v18M5 6h14v4H5zM8 14h8v4H8z", ar: "M20 3v18M4 6h13v4H4zM9 14h8v4H9z", at: "M3 4h18M6 7h4v13H6zM14 7h4v8h-4z", am: "M3 12h18M6 5h4v14H6zM14 8h4v8h-4z", ab: "M3 20h18M6 4h4v13H6zM14 9h4v8h-4z", dh: "M4 3v18M20 3v18M9 7h6v10H9z", dv: "M3 4h18M3 20h18M7 9h10v6H7z",
+  find: "M10.500 4a6.500 6.500 0 1 1 0 13 6.500 6.500 0 0 1 0-13zM15.500 15.500 21 21", cert: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 11.500l2 2 4-4", field: "M3 7h18v10H3zM7 10v4M6 10h2M6 14h2", ocr: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 12h8M8 15h5", merge: "M4 4h9v9H4zM11 13v7h9v-9h-7",
 };
 const svg = (n) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); const p = document.createElementNS(s.namespaceURI, "path"); p.setAttribute("d", ICON[n]); s.append(p); return s; };
 
 const TOOLS = [
-  ["select", "select", "Sélectionner", 1], ["edit", "edit", "Modifier le texte et les images", 1, "Modifier"], ["text", "text", "Ajouter du texte", 1, "Texte"], ["image", "image", "Ajouter une image", 0], ["sign", "sign", "Ajouter une signature manuscrite", 1, "Signer"], ["cert", "cert", "Signer électroniquement avec un certificat", 1], ["field", "field", "Créer et modifier des champs de formulaire", 1], null,
+  ["select", "select", "Sélectionner", 1], ["edit", "edit", "Modifier, déplacer et aligner le texte et les images", 1, "Modifier"], ["text", "text", "Ajouter du texte", 1, "Texte"], ["image", "image", "Ajouter une image", 0], ["sign", "sign", "Ajouter une signature manuscrite", 1, "Signer"], ["cert", "cert", "Signer électroniquement avec un certificat", 1], ["field", "field", "Créer et modifier des champs de formulaire", 1], null,
   ["stamp", "stamp", "Tampon : Approuvé, Payé, Confidentiel…"], ["link", "link", "Créer et supprimer des liens"], ["crop", "crop", "Recadrer les pages"], null,
   ["Highlight", "hl", "Surligner"], ["Underline", "under", "Souligner"], ["StrikeOut", "strike", "Barrer"], ["note", "note", "Ajouter un commentaire"], null,
   ["Square", "square", "Rectangle"], ["Circle", "circle", "Ellipse"], ["Line", "line", "Ligne"], ["arrow", "arrow", "Flèche"], ["Ink", "ink", "Dessin à main levée"], null,
@@ -66,7 +69,7 @@ function buildBar() {
   }
   b.append(el("span", { className: "grow" }), btn("ocr", "Reconnaître le texte d'un scan (OCR)", () => run("ocr")), btn("convert", "Convertir en Word, Excel, PowerPoint, images ou texte", () => run("convert"), "Convertir"), btn("compare", "Comparer deux documents", () => run("compare")), btn("merge", "Assembler des fichiers", () => run("merge")), btn("find", "Rechercher", () => run("find")));
   const st = $("#sidetools");
-  for (const [l, c] of [["Insérer…", "insert-file"], ["Page vierge", "insert-blank"], ["Pivoter", "rotate-right"], ["Extraire", "extract"], ["Dupliquer", "duplicate"], ["Supprimer", "delete-pages"]]) st.append(el("button", { textContent: l, onclick: () => run(c) }));
+  for (const [l, c] of [["Insérer…", "insert-file"], ["Page vierge", "insert-blank"], ["Pivoter", "rotate-right"], ["Extraire", "extract"], ["Dupliquer", "duplicate"], ["Supprimer", "delete-pages"], ["Organiser les pages", "organize"]]) st.append(el("button", { textContent: l, data: { c }, onclick: () => run(c) }));
   $("#status").append(el("span", { id: "s-msg" }), el("span", { className: "grow" }), el("span", { textContent: "Page" }), el("input", { id: "s-page", "aria-label": "Aller à la page", onchange: (e) => goto(Math.min(cur.pages.length, Math.max(1, +e.target.value || 1)) - 1) }), el("span", { id: "s-total" }), el("button", { textContent: "−", title: "Zoom arrière", onclick: () => run("zoom-out") }), el("b", { id: "s-zoom" }), el("button", { textContent: "+", title: "Zoom avant", onclick: () => run("zoom-in") }), el("button", { textContent: "Largeur", onclick: () => run("zoom-fit") }));
 }
 
@@ -89,7 +92,7 @@ const setTool = guard(async (t) => {
 // ---------------------------------------------------------------- barre de propriétés
 
 const HINT = {
-  select: "Glissez sur le texte pour le sélectionner, cliquez sur un élément ajouté pour le déplacer.", edit: "Cliquez sur une ligne de texte ou sur une image pour la modifier.", text: "Cliquez à l'endroit où écrire.", image: "Tracez un cadre ou cliquez pour placer l'image.", sign: "Cliquez à l'endroit où signer, ou tracez un cadre.",
+  select: "Glissez sur le texte pour le sélectionner, cliquez sur un élément ajouté pour le déplacer.", edit: "Glissez un bloc pour le déplacer, double-cliquez pour changer son texte. Majuscule + clic pour en prendre plusieurs.", text: "Cliquez à l'endroit où écrire.", image: "Tracez un cadre ou cliquez pour placer l'image.", sign: "Cliquez à l'endroit où signer, ou tracez un cadre.",
   Highlight: "Glissez sur le texte à surligner.", Underline: "Glissez sur le texte à souligner.", StrikeOut: "Glissez sur le texte à barrer.", note: "Cliquez pour poser un commentaire.", Square: "Tracez un rectangle.", Circle: "Tracez une ellipse.", Line: "Tracez une ligne.", arrow: "Tracez une flèche.", Ink: "Dessinez à main levée.",
   cert: "Tracez le cadre de la signature électronique, ou cliquez pour le placer.",
   field: "Tracez le champ ou cliquez pour le placer. Cliquez sur un champ existant pour le modifier.",
@@ -174,6 +177,7 @@ function drawProps() {
   if (!cur) return;
   const a = sel?.annot;
   if (inline?.kind === "line") return lineProps(p);
+  if (inline?.kind === "block") return blockProps(p);
   if (a) {
     const up = (o) => mutate("updateAnnot", { page: sel.page, index: a.index, ...o }).then(() => reselect());
     if (a.type === "FreeText") p.append(field("Couleur", colorInput(a.color, (v) => up({ color: v }))), field("Taille", numInput(a.size, 4, 200, (v) => up({ size: v }))), field("Police", famInput(a.fam, (v) => up({ fam: v }))), styleBtn("G", "bold", a.bold, a.fam, () => up({ bold: !a.bold })), styleBtn("I", "italic", a.italic, a.fam, () => up({ italic: !a.italic })), el("button", { textContent: "Modifier le texte", onclick: () => editFree(sel.page, a) }));
@@ -190,10 +194,7 @@ function drawProps() {
     p.append(el("button", { textContent: "Supprimer", onclick: deleteSel }));
     return;
   }
-  if (sel?.image != null) {
-    p.append(el("button", { textContent: "Remplacer l'image…", onclick: guard(async () => { const s = sel; const [f] = await host.call("pickFiles", { images: true, multi: false }); if (f) { sel = null; await mutate("editImage", { page: s.page, index: s.image, file: f }); } }) }), el("button", { textContent: "Supprimer l'image", onclick: deleteSel }));
-    return;
-  }
+  if (sel?.items) return itemProps(p);
   if (tool === "text") p.append(field("Couleur", colorInput(opt.color, (v) => (opt.color = v))), field("Taille", numInput(opt.size, 4, 200, (v) => (opt.size = v))), field("Police", famInput(opt.fam, (v) => { opt.fam = v; drawProps(); })), styleBtn("G", "bold", opt.bold, opt.fam, () => { opt.bold = !opt.bold; drawProps(); }), styleBtn("I", "italic", opt.italic, opt.fam, () => { opt.italic = !opt.italic; drawProps(); }));
   if (["Square", "Circle", "Line", "arrow", "Ink"].includes(tool)) p.append(field("Couleur", colorInput(opt.color, (v) => (opt.color = v))), field("Épaisseur", numInput(opt.width, 1, 30, (v) => (opt.width = v))));
   if (tool === "field") {
@@ -260,6 +261,7 @@ function chrome() {
 
 /** Relit l'état du document après une modification et redessine ce qui a changé. */
 async function refresh(d = cur) {
+  document.querySelectorAll(".toast.undo").forEach((n) => n.remove()); // ne vaut que pour la dernière action
   const old = d.pages.map((p) => p.w + "x" + p.h).join();
   Object.assign(d, await api("info", { id: d.id }));
   drawTabs();
@@ -407,19 +409,26 @@ function onScroll() {
 
 // ---------------------------------------------------------------- miniatures
 
+const organizing = () => $("#work").classList.contains("org");
 function buildThumbs() {
-  const W = 128;
+  const W = organizing() ? 190 : 128;
   $("#thumbs").replaceChildren(...cur.pages.map((p, i) => {
     const w = p.w >= p.h ? W : (W * 1.35 * p.w) / p.h > W ? W : W * 1.35 * p.w / p.h;
     const t = el("div", { className: "thumb", draggable: !cur.readOnly, data: { i } }, el("div", { className: "ph", style: { width: px(w), height: px((w * p.h) / p.w) } }), el("span", { textContent: i + 1 }));
+    if (!cur.readOnly) {
+      const act = (icon, title, id) => { const b = iconBtn(icon, title, (e) => { e.stopPropagation(); if (!cur.selected.has(i)) { cur.selected = new Set([i]); cur.anchor = i; markThumbs(); } run(id); }); b.ondblclick = (e) => e.stopPropagation(); return b; };
+      t.append(el("div", { className: "acts" }, act("rotl", "Pivoter à gauche", "rotate-left"), act("rotr", "Pivoter à droite", "rotate-right"), act("trash", "Supprimer", "delete-pages")));
+    }
+    t.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY, pageMenu(i)); };
+    t.ondblclick = () => { if (organizing()) { run("organize"); goto(i); } };
     t.onclick = (e) => {
       if (e.shiftKey) { const [a, b] = [Math.min(cur.anchor, i), Math.max(cur.anchor, i)]; cur.selected = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k)); }
       else if (e.metaKey || e.ctrlKey) { cur.selected.has(i) && cur.selected.size > 1 ? cur.selected.delete(i) : cur.selected.add(i); cur.anchor = i; }
-      else { cur.selected = new Set([i]); cur.anchor = i; goto(i); }
+      else { cur.selected = new Set([i]); cur.anchor = i; if (organizing()) setPage(i); else goto(i); }
       markThumbs();
     };
     t.ondragstart = (e) => { if (!cur.selected.has(i)) { cur.selected = new Set([i]); markThumbs(); } e.dataTransfer.setData("application/x-pages", "1"); e.dataTransfer.effectAllowed = "move"; };
-    const after = (e) => e.clientY > t.getBoundingClientRect().top + t.offsetHeight / 2;
+    const after = (e) => { const r = t.getBoundingClientRect(); return organizing() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
     t.ondragover = (e) => { if (!cur.readOnly) { e.preventDefault(); e.stopPropagation(); const a = after(e); t.classList.toggle("after", a); t.classList.toggle("before", !a); } };
     t.ondragleave = () => t.classList.remove("before", "after");
     t.ondrop = guard(async (e) => {
@@ -498,11 +507,7 @@ async function drawLayers() {
       }
       if (tool === "link") for (const l of await api("links", { id: d.id, page })) { const x = el("div", { className: "box fld fixed", title: l.uri || "Page " + (l.page + 1), onpointerdown: (e) => { e.stopPropagation(); linkDialog(page, null, l); } }); place(x, l.rect); kids.push(x); }
       if (tool === "field") for (const f of await api("fields", { id: d.id, page })) kids.push(fieldBox(page, f));
-      if (tool === "edit") {
-        const [ls, ims] = await Promise.all([api("lines", { id: d.id, page }), api("images", { id: d.id, page })]);
-        ims.forEach((r, k) => { const x = el("div", { className: "im" + (sel?.page === page && sel.image === k ? " sel" : ""), title: "Image", onclick: async () => { await commitInline(); sel = { page, image: k }; drawProps(); drawLayers(); } }); place(x, r); kids.push(x); });
-        for (const l of ls) { if (l.scan) continue; const x = el("div", { className: "ln", title: l.font, onclick: () => editLine(page, l.index, l.text) }); place(x, l.bbox); kids.push(x); }
-      }
+      if (tool === "edit") kids.push(...(await editBoxes(page)));
       if (run !== layerRun || cur !== d) return;
       layer.replaceChildren(...kids);
     }
@@ -600,7 +605,7 @@ const deleteSel = guard(async () => {
   sel = null;
   if (s.field) await mutate("deleteField", { page: s.page, index: s.field.index });
   else if (s.annot) await mutate("deleteAnnot", { page: s.page, index: s.annot.index });
-  else await mutate("editImage", { page: s.page, index: s.image });
+  else if (s.items) await mutate("arrange", { page: s.page, ...toArrange(s.items, () => ({ remove: true })) });
   drawProps();
 });
 
@@ -720,6 +725,247 @@ const editNote = guard(async (page, a) => {
   if (v) { await mutate("updateAnnot", { page, index: a.index, text: v.t }); await reselect(); }
 });
 
+// ---------------------------------------------------------------- blocs de texte et images : déplacer, aligner, réécrire
+
+/** Éléments modifiables d'une page : blocs de texte (k: "t") et images (k: "i"). */
+async function pageItems(page) {
+  const id = cur.id, [bs, ims] = await Promise.all([api("blocks", { id, page }), api("images", { id, page })]);
+  return [...ims.map((bbox, index) => ({ k: "i", index, bbox })), ...bs.map((b) => ({ k: "t", ...b }))];
+}
+const sameItem = (a, b) => a.k === b.k && a.index === b.index;
+const chosen = (page) => (sel?.items && sel.page === page ? sel.items : []);
+const pick = (page, items) => { sel = items.length ? { page, items } : null; drawProps(); return drawLayers(); };
+/** Traduit un déplacement par élément en demande au moteur. `how` rend { dx, dy }, { rect } ou { remove }. */
+function toArrange(items, how) {
+  const lines = [], images = [];
+  for (const it of items) {
+    const h = how(it);
+    if (it.k === "i") images.push({ index: it.index, remove: h.remove, rect: h.rect || (h.remove ? undefined : [it.bbox[0] + h.dx, it.bbox[1] + h.dy, it.bbox[2] + h.dx, it.bbox[3] + h.dy]) });
+    else it.lines.forEach((l, n) => lines.push({ index: l.index, original: l.text, remove: h.remove, dx: h.lineDx ? h.lineDx(l, n) : h.dx, dy: h.dy }));
+  }
+  return { lines, images };
+}
+/** Applique le déplacement puis resélectionne les mêmes éléments à leur nouvelle place. */
+async function arrange(page, items, how) {
+  const d = cur, r = await mutate("arrange", { page, ...toArrange(items, how) });
+  if (!r || cur !== d) return;
+  if (r.fallback) toast("Une police de ce texte n'a pas pu être reprise telle quelle : une police proche la remplace.");
+  await findAgain(page, items.map((it) => { const h = how(it); return { k: it.k, text: it.text, bbox: h.rect || [it.bbox[0] + (h.dx || 0), it.bbox[1] + (h.dy || 0), it.bbox[2] + (h.dx || 0), it.bbox[3] + (h.dy || 0)] }; }));
+}
+async function findAgain(page, want) {
+  const d = cur, all = await pageItems(page), far = (a, b) => Math.hypot((a[0] + a[2] - b[0] - b[2]) / 2, (a[1] + a[3] - b[1] - b[3]) / 2);
+  if (cur !== d || tool !== "edit") return;
+  const out = [];
+  for (const w of want) {
+    const near = all.filter((x) => x.k === w.k && !out.includes(x) && (w.k === "i" || x.text === w.text)).sort((a, b) => far(a.bbox, w.bbox) - far(b.bbox, w.bbox))[0];
+    // Posé contre un autre texte, le bloc peut avoir fusionné avec lui.
+    const x = near || all.find((x) => x.k === w.k && !out.includes(x) && x.bbox[0] <= w.bbox[0] + 2 && x.bbox[1] <= w.bbox[1] + 2 && x.bbox[2] >= w.bbox[2] - 2 && x.bbox[3] >= w.bbox[3] - 2);
+    if (x) out.push(x);
+  }
+  await pick(page, out);
+}
+
+async function editBoxes(page) {
+  const items = await pageItems(page), mine = chosen(page);
+  return items.map((it) => {
+    const on = mine.some((x) => sameItem(x, it)), n = el("div", { className: (it.k === "i" ? "im" : "blk") + (on ? " sel" : ""), title: it.k === "i" ? "Image : glissez pour déplacer" : "Glissez pour déplacer, double-cliquez pour modifier" });
+    place(n, it.bbox); n.item = it;
+    if (on && mine.length === 1 && (it.k === "i" || it.flat)) n.append(el("div", { className: it.k === "i" ? "h" : "h w", title: it.k === "i" ? "Changer la taille" : "Changer la largeur du bloc" }));
+    n.onpointerdown = (e) => itemDown(e, page, it, items, n);
+    return n;
+  });
+}
+
+/** Repères d'alignement : bords et milieux des autres éléments, milieu de la page. */
+function snapper(page, others) {
+  const P = cur.pages[page], X = [P.w / 2], Y = [P.h / 2];
+  for (const { bbox: b } of others) { X.push(b[0], (b[0] + b[2]) / 2, b[2]); Y.push(b[1], (b[1] + b[3]) / 2, b[3]); }
+  const best = (vals, list) => { let r = null; for (const v of vals) for (const x of list) { const g = x - v; if (Math.abs(g) * S() < 5 && (!r || Math.abs(g) < Math.abs(r.g))) r = { g, at: x }; } return r; };
+  return (r) => ({ x: best([r[0], (r[0] + r[2]) / 2, r[2]], X), y: best([r[1], (r[1] + r[3]) / 2, r[3]], Y) });
+}
+const boxOf = (items) => [0, 1, 2, 3].map((k) => Math[k < 2 ? "min" : "max"](...items.map((x) => x.bbox[k])));
+
+let lastTap = { t: 0 };
+function itemDown(e, page, it, all, n) {
+  if (e.button) return;
+  e.stopPropagation(); e.preventDefault(); $("#viewer").focus({ preventScroll: true });
+  if (inline) { commitInline(); return; }
+  const again = Date.now() - lastTap.t < 450 && lastTap.page === page && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 6;
+  lastTap = { t: Date.now(), page, x: e.clientX, y: e.clientY };
+  if (again && it.k === "t" && !e.shiftKey) { lastTap.t = 0; return editItem(page, it); }
+  const layer = $(".layer", pageEls()[page]), canvas = $(":scope>canvas", pageEls()[page]), P = cur.pages[page], was = chosen(page), on = was.some((x) => sameItem(x, it));
+  const handle = e.target.classList.contains("h"), wide = e.target.classList.contains("w"), multi = e.shiftKey || e.metaKey || e.ctrlKey;
+  const items = handle ? [it] : multi ? (on ? was : [...was, it]) : on ? was : [it], b = boxOf(items), snap = snapper(page, all.filter((x) => !items.some((y) => sameItem(x, y))));
+  const x0 = e.clientX, y0 = e.clientY, guides = el("div", { className: "guides" });
+  let ghosts = null, dx = 0, dy = 0, rect = null;
+  const begin = () => {
+    // La partie de page déplacée suit la souris : on voit le résultat avant de lâcher.
+    ghosts = items.map((x) => {
+      const g = el("div", { className: "ghost" }); place(g, x.bbox);
+      if (canvas) { const k = canvas.width / P.w, w = Math.max(1, Math.round((x.bbox[2] - x.bbox[0]) * k)), h = Math.max(1, Math.round((x.bbox[3] - x.bbox[1]) * k)), c = el("canvas", { width: w, height: h }); c.getContext("2d").drawImage(canvas, x.bbox[0] * k, x.bbox[1] * k, w, h, 0, 0, w, h); if (!wide) g.append(c); }
+      return g;
+    });
+    layer.append(guides, ...ghosts);
+  };
+  const move = (ev) => {
+    dx = (ev.clientX - x0) / S(); dy = (ev.clientY - y0) / S();
+    if (!ghosts) { if (Math.hypot(dx, dy) * S() < 4) return; begin(); }
+    if (handle) {
+      const o = it.bbox;
+      if (wide) rect = [o[0], o[1], Math.min(P.w, Math.max(o[0] + it.size * 2, o[2] + dx)), o[3]];
+      else { const k = Math.max(0.03, 1 + Math.max(dx / (o[2] - o[0]), dy / (o[3] - o[1]))); rect = ev.shiftKey ? [o[0], o[1], Math.max(o[0] + 4, o[2] + dx), Math.max(o[1] + 4, o[3] + dy)] : [o[0], o[1], o[0] + (o[2] - o[0]) * k, o[1] + (o[3] - o[1]) * k]; }
+      return place(ghosts[0], rect);
+    }
+    if (ev.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    const lim = (v, lo, hi) => Math.min(Math.max(hi, 0), Math.max(Math.min(lo, 0), v));
+    dx = lim(dx, -b[0], P.w - b[2]); dy = lim(dy, -b[1], P.h - b[3]);
+    const s = ev.altKey ? {} : snap([b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]);
+    if (s.x && !(ev.shiftKey && !dx)) dx += s.x.g; else s.x = null;
+    if (s.y && !(ev.shiftKey && !dy)) dy += s.y.g; else s.y = null;
+    guides.replaceChildren(...(s.x ? [el("i", { className: "v", style: { left: px(s.x.at * S()) } })] : []), ...(s.y ? [el("i", { className: "o", style: { top: px(s.y.at * S()) } })] : []));
+    ghosts.forEach((g, k) => { const r = items[k].bbox; place(g, [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]); });
+  };
+  const up = guard(async () => {
+    n.onpointermove = n.onpointerup = n.onpointercancel = null; guides.remove();
+    if (!ghosts) return pick(page, multi ? (on ? was.filter((x) => !sameItem(x, it)) : [...was, it]) : [it]);
+    lastTap.t = 0;
+    if (handle && !rect) return ghosts.forEach((g) => g.remove());
+    if (wide) await rewrite(page, it, { width: rect[2] - rect[0] }, [rect[0], rect[1], rect[2], rect[3]]);
+    else if (handle) await arrange(page, items, () => ({ rect }));
+    else if (dx || dy) await arrange(page, items, () => ({ dx, dy }));
+    ghosts.forEach((g) => g.remove());
+  });
+  n.setPointerCapture(e.pointerId); n.onpointermove = move; n.onpointerup = up; n.onpointercancel = () => { ghosts?.forEach((g) => g.remove()); guides.remove(); n.onpointermove = n.onpointerup = null; };
+}
+
+/** Cadre de sélection tracé dans une zone vide. */
+function marquee(page, layer, e, a, pt) {
+  e.preventDefault();
+  const boxes = [...layer.children].filter((n) => n.item), had = e.shiftKey ? chosen(page) : [];
+  let draft = null, r = null;
+  const move = (ev) => { const b = pt(ev); r = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]; if (!draft) layer.append((draft = el("div", { className: "draft" }))); place(draft, r); };
+  const up = () => {
+    removeEventListener("pointermove", move); removeEventListener("pointerup", up); draft?.remove();
+    const hit = r ? boxes.map((n) => n.item).filter(({ bbox: b }) => b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1]) : [];
+    if (hit.length || had.length || sel) pick(page, [...had, ...hit.filter((x) => !had.some((y) => sameItem(x, y)))]);
+  };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+}
+
+/** Déplacement au clavier : les appuis rapprochés ne font qu'une étape à annuler. */
+let nudge = null;
+function nudgeSel(dx, dy) {
+  const s = sel; if (!s?.items) return;
+  if (nudge?.s !== s) nudge = { s, dx: 0, dy: 0 };
+  nudge.dx += dx; nudge.dy += dy; clearTimeout(nudge.t);
+  const now = nudge;
+  document.querySelectorAll(".blk.sel,.im.sel").forEach((n) => (n.style.transform = `translate(${now.dx * S()}px,${now.dy * S()}px)`));
+  now.t = setTimeout(guard(async () => { if (nudge === now) nudge = null; if (sel === s) await arrange(s.page, s.items, () => ({ dx: now.dx, dy: now.dy })); }), 350);
+}
+
+/** Aligne : un seul élément par rapport à la page, plusieurs entre eux. */
+const alignSel = guard(async (how) => {
+  const s = sel; if (!s?.items) return;
+  const P = cur.pages[s.page], one = s.items.length === 1; let r = boxOf(s.items);
+  if (one) {
+    // Marges de la page : celles du reste du contenu, à défaut 1,5 cm.
+    const rest = (await pageItems(s.page)).filter((x) => !sameItem(x, s.items[0])).map((x) => x.bbox), m = 42;
+    // À gauche, la marge du texte courant : un en-tête ou un numéro de page décalé ne compte pas.
+    const edges = new Map(); for (const x of await pageItems(s.page)) if (x.k === "t" && !sameItem(x, s.items[0])) { const k = Math.round(x.bbox[0] / 2); const e = edges.get(k) || { n: 0, v: x.bbox[0] }; e.n += x.lines.length; edges.set(k, e); }
+    const usual = [...edges.values()].sort((a, b) => b.n - a.n)[0];
+    const lo = (k) => Math.max(0, Math.min(...(rest.length ? rest.map((b) => b[k]) : [m]))), hi = (k, max) => Math.min(max, Math.max(...(rest.length ? rest.map((b) => b[k]) : [max - m])));
+    r = how === "c" ? [0, 0, P.w, P.h] : how === "m" ? [0, 0, P.w, P.h] : [usual?.n > 1 ? usual.v : lo(0), lo(1), hi(2, P.w), hi(3, P.h)];
+  }
+  const D = { l: (b) => [r[0] - b[0], 0], c: (b) => [(r[0] + r[2] - b[0] - b[2]) / 2, 0], r: (b) => [r[2] - b[2], 0], t: (b) => [0, r[1] - b[1]], m: (b) => [0, (r[1] + r[3] - b[1] - b[3]) / 2], b: (b) => [0, r[3] - b[3]] };
+  const to = new Map();
+  if (how === "h" || how === "v") {
+    const k = how === "h" ? 0 : 1, list = [...s.items].sort((a, b) => a.bbox[k] - b.bbox[k]), free = r[k + 2] - r[k] - list.reduce((t, x) => t + x.bbox[k + 2] - x.bbox[k], 0), gap = free / (list.length - 1);
+    let at = r[k]; for (const x of list) { to.set(x, k ? [0, at - x.bbox[1]] : [at - x.bbox[0], 0]); at += x.bbox[k + 2] - x.bbox[k] + gap; }
+  } else for (const x of s.items) to.set(x, D[how](x.bbox));
+  if ([...to.values()].every(([x, y]) => Math.hypot(x, y) < 0.05)) return toast("C'est déjà aligné.");
+  await arrange(s.page, s.items, (it) => { const [dx, dy] = to.get(it); return { dx, dy }; });
+});
+
+/** Alignement des lignes à l'intérieur de leur bloc. */
+const alignText = guard(async (how) => {
+  const s = sel, bs = s?.items?.filter((x) => x.k === "t" && x.lines.length > 1); if (!bs?.length) return;
+  if (how === "justify") { for (const b of bs) { const now = bs.length === 1 ? b : (await pageItems(s.page)).find((x) => x.text === b.text && Math.abs(x.bbox[1] - b.bbox[1]) < 2); if (now) await rewrite(s.page, now, { align: how }, b.bbox); } return; }
+  // Un texte justifié a des espaces étirées : il est recomposé. Sinon les lignes glissent telles quelles.
+  if (bs.length === 1 && bs[0].align === "justify") return rewrite(s.page, bs[0], { align: how }, bs[0].bbox);
+  await arrange(s.page, bs, (it) => ({ dx: 0, dy: 0, lineDx: ({ bbox: l }) => (how === "left" ? it.bbox[0] - l[0] : how === "right" ? it.bbox[2] - l[2] : (it.bbox[0] + it.bbox[2] - l[0] - l[2]) / 2) }));
+});
+
+/** Réécrit un bloc (texte, style, largeur, alignement), puis le resélectionne. */
+async function rewrite(page, it, change, near = it.bbox) {
+  const r = await mutate("editBlock", { page, index: it.index, original: it.text, ...change });
+  if (!r) return;
+  if (r.fallback) toast("La police d'origine ne contient pas tous les caractères nécessaires : une police proche les remplace.");
+  await findAgain(page, [{ k: "t", text: change.text ?? it.text, bbox: near }]);
+}
+
+const iconBtn = (icon, title, on, cls = "") => { const b = el("button", { type: "button", title, "aria-label": title, className: "ic " + cls, onclick: on }, svg(icon)); return b; };
+function itemProps(p) {
+  const { page, items } = sel, one = items.length === 1 ? items[0] : null, text = items.filter((x) => x.k === "t");
+  if (one?.k === "t") p.append(el("button", { className: "primary", textContent: "Modifier le texte", onclick: () => editItem(page, one) }), field("Couleur", colorInput(one.color, (v) => rewriteAny(page, one, { color: v }))), field("Taille", numInput(one.size, 2, 300, (v) => rewriteAny(page, one, { size: v }))), field("Police", famInput("", (v) => rewriteAny(page, one, { fam: v }), "D'origine : " + one.font)), styleBtn("G", "bold", one.bold, null, () => rewriteAny(page, one, { bold: !one.bold })), styleBtn("I", "italic", one.italic, null, () => rewriteAny(page, one, { italic: !one.italic })));
+  else if (one) p.append(el("button", { textContent: "Remplacer l'image…", onclick: guard(async () => { const [f] = await host.call("pickFiles", { images: true, multi: false }); if (f) { sel = null; await mutate("editImage", { page, index: one.index, file: f }); } }) }));
+  else p.append(el("strong", { textContent: `${items.length} éléments` }));
+  const group = (label, ...k) => el("span", { className: "grp", role: "group", "aria-label": label }, el("small", { textContent: label }), ...k);
+  if (text.some((x) => x.lines.length > 1 && x.flat)) p.append(group("Texte", ...[["tl", "left", "Aligner les lignes à gauche"], ["tc", "center", "Centrer les lignes"], ["tr", "right", "Aligner les lignes à droite"], ["tj", "justify", "Justifier"]].map(([i, k, t]) => iconBtn(i, t, () => alignText(k), one?.align === k ? "on" : ""))));
+  p.append(group(one ? "Placer sur la page" : "Aligner entre eux", ...[["al", "l", "à gauche"], ["ac", "c", "au centre"], ["ar", "r", "à droite"], ["at", "t", "en haut"], ["am", "m", "au milieu"], ["ab", "b", "en bas"]].map(([i, k, t]) => iconBtn(i, "Aligner " + t, () => alignSel(k))), ...(items.length > 2 ? [iconBtn("dh", "Répartir horizontalement", () => alignSel("h")), iconBtn("dv", "Répartir verticalement", () => alignSel("v"))] : [])));
+  p.append(el("button", { textContent: "Supprimer", onclick: deleteSel }));
+}
+/** Une ligne seule passe par l'éditeur de ligne, qui accepte aussi le texte incliné. */
+const rewriteAny = guard(async (page, it, change) => {
+  if (it.flat) return rewrite(page, it, change);
+  await mutate("editLine", { page, index: it.lines[0].index, original: it.lines[0].text, text: it.lines[0].text, ...change }); await findAgain(page, [it]);
+});
+
+const editItem = guard(async (page, it) => {
+  if (it.k !== "t") return;
+  if (it.lines.length < 2) { sel = null; return editLine(page, it.lines[0].index, it.lines[0].text); }
+  await commitInline();
+  const now = (await pageItems(page)).find((x) => x.k === "t" && x.text === it.text && Math.abs(x.bbox[1] - it.bbox[1]) < 3) || it, b = now.bbox, st = {};
+  sel = null;
+  const n = el("textarea", { className: "inline block", value: now.text, spellcheck: false, "aria-label": "Texte du bloc" });
+  const look = () => {
+    n.style.font = `${(st.italic ?? now.italic) ? "italic " : ""}${(st.bold ?? now.bold) ? "bold " : ""}${(st.size || now.size) * S()}px ${cssFam(st.fam || (now.installed ? "sys:" + now.installed : now.family))}`;
+    n.style.lineHeight = px(now.gap * ((st.size || now.size) / now.size) * S());
+    n.style.color = st.color || (now.color === "#ffffff" ? "#777" : now.color); n.style.textAlign = st.align || now.align; grow();
+  };
+  const grow = () => { n.style.height = "auto"; n.style.height = px(Math.max((b[3] - b[1]) * S(), n.scrollHeight)); };
+  place(n, [b[0], b[1], b[2] + 1, b[3]]); n.oninput = grow;
+  openInline(page, n, "block", async () => {
+    if (n.value === now.text && !Object.keys(st).length) return drawLayers();
+    await rewrite(page, now, { text: n.value, ...st });
+  }, { l: now, st, look });
+  look(); n.setSelectionRange(0, 0);
+});
+function blockProps(p) {
+  const { l, st, look, node } = inline, set = (k) => (v) => { if (inline?.node !== node) return; st[k] = v; look(); drawProps(); node.focus(); };
+  p.append(field("Couleur", colorInput(st.color || l.color, set("color"))), field("Taille", numInput(st.size || l.size, 2, 300, set("size"))), field("Police", famInput(st.fam || "", set("fam"), st.fam ? "" : "D'origine : " + l.font)),
+    styleBtn("G", "bold", st.bold ?? l.bold, st.fam, () => set("bold")(!(st.bold ?? l.bold))), styleBtn("I", "italic", st.italic ?? l.italic, st.fam, () => set("italic")(!(st.italic ?? l.italic))),
+    el("span", { className: "grp" }, ...[["tl", "left", "Aligner à gauche"], ["tc", "center", "Centrer"], ["tr", "right", "Aligner à droite"], ["tj", "justify", "Justifier"]].map(([i, k, t]) => iconBtn(i, t, () => set("align")(k), (st.align || l.align) === k ? "on" : ""))),
+    el("button", { className: "primary", textContent: "Valider", onclick: () => commitInline() }), el("button", { textContent: "Annuler", onclick: cancelInline }));
+}
+
+// ---------------------------------------------------------------- menus au clic droit
+
+function menu(x, y, items) {
+  $("#menu")?.remove();
+  const box = el("div", { id: "menu", role: "menu" }), end = () => { box.remove(); removeEventListener("pointerdown", out, true); removeEventListener("blur", end); }, out = (e) => { if (!box.contains(e.target)) end(); };
+  for (const it of items) box.append(it ? el("button", { type: "button", role: "menuitem", textContent: it[0], className: it[2] || "", onclick: () => { end(); guard(it[1])(); } }) : el("hr"));
+  box.onkeydown = (e) => { e.stopPropagation(); const l = [...box.querySelectorAll("button")], k = l.indexOf(document.activeElement); if (e.key === "Escape") end(); if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); l[(k + (e.key === "ArrowDown" ? 1 : l.length - 1)) % l.length].focus(); } };
+  document.body.append(box);
+  box.style.left = px(Math.max(4, Math.min(x, innerWidth - box.offsetWidth - 6))); box.style.top = px(Math.max(4, Math.min(y, innerHeight - box.offsetHeight - 6)));
+  addEventListener("pointerdown", out, true); addEventListener("blur", end); box.querySelector("button").focus();
+}
+function pageMenu(i) {
+  if (!cur.selected.has(i)) { cur.selected = new Set([i]); cur.anchor = i; markThumbs(); }
+  const n = cur.selected.size, many = n > 1 ? `les ${n} pages` : "la page";
+  if (cur.readOnly) return [["Imprimer…", () => run("print")]];
+  return [["Supprimer " + many, () => run("delete-pages"), "danger"], null, ["Pivoter à droite", () => run("rotate-right")], ["Pivoter à gauche", () => run("rotate-left")], null, ["Insérer une page vierge après", () => run("insert-blank")], ["Insérer un fichier après…", () => run("insert-file")], ["Dupliquer " + many, () => run("duplicate")], ["Extraire dans un nouveau PDF", () => run("extract")], null, ["Placer au début", () => movePages(0)], ["Placer à la fin", () => movePages(cur.pages.length)], null, ["Tout sélectionner", () => run("select-all")], ["Imprimer…", () => run("print")]];
+}
+
 // ---------------------------------------------------------------- souris sur la page
 
 function clearSelText() { if (selText) { selText = null; document.querySelectorAll(".q:not(.hit)").forEach((n) => n.remove()); } }
@@ -733,7 +979,7 @@ function onDown(e) {
   const pt = (ev) => [Math.max(0, Math.min(P.w, (ev.clientX - box.left) / S())), Math.max(0, Math.min(P.h, (ev.clientY - box.top) / S()))];
   const a = pt(e), t = tool;
   if (sel && t !== "edit") { sel = null; drawProps(); drawLayers(); }
-  if (t === "edit") { if (e.target === layer && sel) { sel = null; drawProps(); drawLayers(); } return; }
+  if (t === "edit") { if (e.target === layer) marquee(page, layer, e, a, pt); return; }
   e.preventDefault(); clearSelText();
   let b = a, draft = null, pts = [a], busy = false, last = null, active = true;
   const marks = ["select", "Highlight", "Underline", "StrikeOut"].includes(t);
@@ -1409,7 +1655,12 @@ const COMMANDS = {
   "insert-file": async () => { const at = Math.max(...cur.selected) + 1, f = await host.call("pickFiles", {}); if (f.length) await insertFiles(f, at); },
   duplicate: () => mutate("duplicate", { pages: pagesSel() }), extract: async () => addDoc(await api("extract", { id: cur.id, pages: pagesSel() })),
   "rotate-right": () => mutate("rotate", { pages: pagesSel(), angle: 90 }), "rotate-left": () => mutate("rotate", { pages: pagesSel(), angle: -90 }),
-  "delete-pages": async () => { const p = pagesSel(); await mutate("deletePages", { pages: p }); cur.selected = new Set([Math.min(p[0], cur.pages.length - 1)]); markThumbs(); },
+  "delete-pages": async () => {
+    const p = pagesSel(), d = cur, n = d.pages.length; sel = null; await mutate("deletePages", { pages: p }); if (cur !== d || d.pages.length === n) return;
+    d.selected = new Set([Math.min(p[0], d.pages.length - 1)]); d.anchor = [...d.selected][0]; buildThumbs(); if (!organizing()) goto(d.anchor); $("#thumbs").focus({ preventScroll: true });
+    toast(p.length > 1 ? `${p.length} pages supprimées` : `Page ${p[0] + 1} supprimée`, { action: "Annuler", run: () => { if (cur === d) run("undo"); } });
+  },
+  organize: () => { const on = $("#work").classList.toggle("org"); if (on) $('[data-side="pages"]').click(); $('#sidetools [data-c="organize"]').textContent = on ? "Revenir à la lecture" : "Organiser les pages"; buildThumbs(); if (!on) { paint(); drawLayers(); } $("#thumbs").focus({ preventScroll: true }); },
   split: async () => {
     const id = cur.id, r = await form({ title: "Diviser le document", fields: [{ k: "mode", type: "select", label: "Méthode", options: [["n", "Toutes les N pages"], ["r", "Par plages (une plage par fichier)"]] }, { k: "every", type: "number", label: "Nombre de pages par fichier", value: 1, min: 1 }, { k: "ranges", label: "Plages séparées par des points-virgules", placeholder: "1-3; 4-10; 11-" }], ok: "Choisir le dossier…", submit: async (v) => { const dir = await host.call("pickDir", {}); return dir ? api("split", { id, dir, ...(v.mode === "r" ? { ranges: v.ranges || ";" } : { every: +v.every }) }) : false; } });
     if (r?.files) toast(r.files.length + " fichiers créés", { action: "Afficher", run: () => host.call("reveal", r.files[0]) });
@@ -1452,6 +1703,16 @@ const run = guard(async (id) => {
 buildBar();
 $("#viewer").addEventListener("scroll", onScroll);
 $("#viewer").addEventListener("pointerdown", onDown);
+$("#viewer").addEventListener("contextmenu", (e) => {
+  const pg = e.target.closest(".page"); if (!pg || !cur || e.target.closest(".inline,.wid")) return;
+  e.preventDefault(); const i = +pg.dataset.i, it = e.target.closest(".blk,.im")?.item, items = [];
+  if (it) { if (!chosen(i).some((x) => sameItem(x, it))) pick(i, [it]); if (it.k === "t") items.push(["Modifier le texte", () => editItem(i, it)]); items.push(["Centrer sur la page", () => alignSel("c")], [sel.items.length > 1 ? `Supprimer les ${sel.items.length} éléments` : it.k === "t" ? "Supprimer ce texte" : "Supprimer cette image", deleteSel, "danger"], null); }
+  if (selText?.text) items.push(["Copier", () => run("copy")], null);
+  if (tool !== "edit" && !cur.readOnly) items.push(["Modifier le texte et les images", () => setTool("edit")], null);
+  // Le menu porte sur la page cliquée, même si d'autres vignettes étaient sélectionnées.
+  if (cur.selected.size > 1 || !cur.selected.has(i)) { cur.selected = new Set([i]); cur.anchor = i; markThumbs(); }
+  menu(e.clientX, e.clientY, [...items, ...pageMenu(i)].filter((x) => !x || x[0] !== "Tout sélectionner"));
+});
 $("#viewer").addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); wheel += e.deltaY; clearTimeout(wheelT); wheelT = setTimeout(() => { setZoom(zoom * Math.exp(-wheel / 200)); wheel = 0; }, 60); } }, { passive: false });
 let wheel = 0, wheelT;
 $("#thumbs").addEventListener("scroll", () => paintThumbs());
@@ -1464,7 +1725,10 @@ $("#findnext").onclick = () => step(1); $("#findprev").onclick = () => step(-1);
 $("#findclose").onclick = () => { $("#find").hidden = true; hits = []; drawLayers(); };
 addEventListener("keydown", (e) => {
   if (!cur || $("#dlg").open || $("#cmp").open || e.target.matches("input,textarea,select")) return;
-  if (e.key === "Escape") { sel = null; setTool("select"); }
+  if (e.key === "Escape") { if (sel?.items) return void pick(sel.page, []); if (organizing()) return void run("organize"); sel = null; setTool("select"); }
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (arrow && sel?.items) { e.preventDefault(); const k = e.shiftKey ? 10 : 1; nudgeSel(arrow[0] * k, arrow[1] * k); }
+  if (e.key === "Enter" && sel?.items?.length === 1) { e.preventDefault(); editItem(sel.page, sel.items[0]); }
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (sel) deleteSel(); else if (document.activeElement === $("#thumbs") || document.activeElement?.closest?.("#side")) run("delete-pages"); }
 });
 $("#thumbs").addEventListener("pointerdown", () => $("#thumbs").focus({ preventScroll: true }));

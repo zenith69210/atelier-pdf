@@ -97,3 +97,53 @@ test("images existantes : suppression, remplacement", () => {
   api.editImage({ id, page: 0, index: 0, file: png("k2.png", 100, 100, 10) }); assert.equal(api.annots({ id, page: 0 }).length, 1); assert.equal(px(id, 0).data[4 * 20], 255); api.undo({ id }); api.editImage({ id, page: 0, index: 0 }); assert.equal(api.images({ id, page: 0 }).length, 0);
 });
 test("fichiers invalides", () => { fs.writeFileSync(F("bad.pdf"), "rien"); assert.throws(() => api.open({ file: F("bad.pdf") })); assert.throws(() => api.open({ file: F("bad.xyz") })); });
+
+const riche = fileURLToPath(new URL("./fixtures/riche.pdf", import.meta.url));
+const moves = (bs, o) => bs.flatMap((b) => b.lines.map((l) => ({ index: l.index, original: l.text, ...o })));
+const blk = (P, s) => api.blocks(P).find((b) => b.text.includes(s));
+test("blocs : regroupement comme dans Acrobat", () => {
+  const { id } = api.open({ file: riche }), P = { id, page: 0 };
+  assert.equal(blk(P, "Client Martin").text, "Client Martin\n4 avenue Foch\n75016 Paris"); // adresse : retours conservés, colonnes séparées
+  const j = blk(P, "Le présent document décrit"); assert.equal(j.lines.length, 8); assert.equal(j.align, "justify"); assert.ok(!j.text.includes("\n"));
+  assert.equal(blk(P, "Audit complet").text, "Audit complet"); // cellule de tableau
+  assert.equal(blk(P, "À noter").bold, false);
+});
+test("blocs : déplacer garde le dessin, déplace le lien, s'annule en une fois", () => {
+  const { id } = api.open({ file: riche }), P = { id, page: 0 }, base = px(id);
+  api.arrange({ ...P, lines: moves(api.blocks(P), {}) }); assert.ok(diffPx(base, px(id)) < 40); api.undo({ id });
+  const b = blk(P, "lien vers le site"), l0 = api.links(P).find((l) => l.rect ? l.rect[1] > b.bbox[1] - 2 && l.rect[3] < b.bbox[3] + 2 : false);
+  api.arrange({ ...P, lines: moves([b], { dx: 5, dy: 30 }) }); const c = blk(P, "lien vers le site");
+  assert.ok(Math.abs(c.bbox[3] - b.bbox[3] - 30) < 0.5 && Math.abs(c.bbox[0] - b.bbox[0] - 5) < 0.5);
+  if (l0) assert.ok(api.links(P).some((l) => Math.abs(l.rect[1] - l0.rect[1] - 30) < 1)); else assert.fail("lien introuvable");
+  api.undo({ id }); assert.equal(diffPx(base, px(id)), 0);
+  api.arrange({ ...P, lines: moves([b], { dy: 30 }) }); const o = reopen(id, "lien.pdf"); assert.ok(Math.abs(api.links({ id: o.id, page: 0 })[0].rect[1] - l0.rect[1] - 30) < 1); // aussi dans le fichier relu
+  api.arrange({ ...P, lines: moves([blk(P, "lien vers le site")], { remove: true }) }); assert.equal(api.links(P).length, 0); assert.ok(!txt(id).includes("lien vers le site")); assert.ok(txt(id).includes("Objectifs"));
+  assert.throws(() => api.arrange({ ...P, lines: [{ index: 0, original: "autre" }] }), /changé/);
+});
+test("blocs : réécrire, élargir, aligner", () => {
+  const { id } = api.open({ file: riche }), P = { id, page: 0 }, n = blk(P, "À noter"), g = (o) => { const b = blk(P, "À noter"); return api.editBlock({ ...P, index: b.index, original: b.text, ...o }); };
+  assert.equal(g({ width: (n.bbox[2] - n.bbox[0]) * 0.7 }).rows > 3, true); assert.equal(blk(P, "À noter").text, n.text); api.undo({ id });
+  g({ align: "right" }); const r = blk(P, "À noter"); assert.ok(r.lines.every((l) => Math.abs(l.bbox[2] - n.bbox[2]) < 1.5)); api.undo({ id });
+  g({ text: n.text.replace("facturation", "paiement échelonné ") }); const o = reopen(id, "bloc.pdf"); assert.match(txt(o.id), /paiement échelonné/); assert.match(txt(o.id), /À noter/);
+});
+test("blocs : page pivotée et image déplacée", () => {
+  const a = api.open({ file: riche }); api.rotate({ id: a.id, pages: [0], angle: 90 }); const v = px(a.id);
+  api.arrange({ id: a.id, page: 0, lines: moves(api.blocks({ id: a.id, page: 0 }), {}) }); assert.ok(diffPx(v, px(a.id)) < 40);
+  const P = { id: api.open({ file: riche }).id, page: 1 }, w = px(P.id, 1), [im] = api.images(P);
+  api.arrange({ ...P, images: [{ index: 0, rect: im }] }); assert.ok(diffPx(w, px(P.id, 1)) < 60); api.undo({ id: P.id });
+  const to = [im[0] + 20, im[1] + 10, im[0] + 20 + (im[2] - im[0]) / 2, im[1] + 10 + (im[3] - im[1]) / 2]; api.arrange({ ...P, images: [{ index: 0, rect: to }] });
+  const got = api.images(P); assert.equal(got.length, 1); assert.ok(got[0].every((x, k) => Math.abs(x - to[k]) < 1), String(got[0]));
+  const o = reopen(P.id, "im.pdf"); assert.equal(api.images({ id: o.id, page: 1 }).length, 1);
+});
+test("image ajoutée, annulée puis ajoutée à nouveau : visible", () => {
+  const { id } = api.open({ file: chrome }), base = px(id), f = png("re.png", 80, 80, 10), add = () => api.addAnnot({ id, page: 0, type: "Stamp", rect: [300, 20, 380, 100], file: f });
+  add(); const first = px(id); assert.ok(diffPx(base, first) > 1000); api.undo({ id }); assert.equal(diffPx(base, px(id)), 0); add(); assert.ok(diffPx(first, px(id)) < 20);
+  const o = reopen(id, "re.pdf"); assert.ok(diffPx(first, px(o.id)) < 20);
+});
+test("blocs : poser un texte sur un autre puis le retirer n'abîme rien", () => {
+  const { id } = api.open({ file: riche }), P = { id, page: 0 }, base = px(id), a = blk(P, "Un texte avec du"), u = blk(P, "Le présent document décrit"), dy = u.bbox[1] - a.bbox[1] + 3;
+  api.arrange({ ...P, lines: moves([a], { dy }) });
+  const now = api.lines(P).filter((l) => a.lines.some((x) => x.text === l.text)); assert.equal(now.length, a.lines.length);
+  api.arrange({ ...P, lines: now.map((l) => ({ index: l.index, original: l.text, dy: -dy })) });
+  assert.ok(diffPx(base, px(id)) < 40, String(diffPx(base, px(id)))); assert.equal(blk(P, "Le présent document décrit").text, u.text);
+});

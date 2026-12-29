@@ -134,6 +134,16 @@ function readImage(file, data) {
   const out = new m.Image(pix.asJPEG(94)); pix.destroy(); dev.destroy(); img.destroy(); return out;
 }
 
+/**
+ * Enregistre une image dans le document. MuPDF rend la même référence pour une image déjà vue,
+ * même si son ajout a été annulé depuis : l'image serait invisible. On en dépose alors une copie.
+ */
+function imageRef(doc, img) {
+  const ref = doc.addImage(img);
+  if (ref.isStream()) return ref;
+  const tmp = new m.PDFDocument();
+  return doc.graftObject(tmp.addImage(img));
+}
 function addImagePage(doc, file) {
   let img;
   try { img = readImage(file); } catch { fail(`Image illisible : ${path.basename(file)}`); }
@@ -833,44 +843,26 @@ function appendContent(doc, pobj, text, under = false) {
 
 const toRgb = (c) => rgb(hex(c));
 
-/**
- * Modifie une ligne de texte. Le texte d'origine est réellement retiré du PDF.
- * La police d'origine est conservée quand elle le permet.
- */
-api.editLine = ({ id, page, index, original, text, size, color, fam, bold, italic, dx = 0, dy = 0 }) => op(id, "Modification du texte", (d) => {
-  const p = d.loadPage(page);
-  const line = pageLines(p)[index];
-  const before = line?.chars.map((x) => x.c).join("");
-  if (!line || before !== original) fail("La page a changé, sélectionnez à nouveau le texte.");
-  if (line.wmode !== 0) fail("Le texte vertical n'est pas modifiable.");
-  text = text.replace(/[\r\n\t]+/g, " ");
-  const chars = line.chars;
-  const restyle = size || color || fam || bold !== undefined || italic !== undefined || dx || dy;
-
-  const olds = chars.map((x) => x.c), news = [...text];
-  let pre = 0, suf = 0;
-  while (pre < olds.length && pre < news.length && olds[pre] === news[pre]) pre++;
-  while (suf < olds.length - pre && suf < news.length - pre && olds[olds.length - 1 - suf] === news[news.length - 1 - suf]) suf++;
-  if (!restyle && pre === olds.length && pre === news.length) return { fallback: false };
-
-  // Associe chaque caractère au glyphe réellement dessiné.
-  const all = pageGlyphs(p);
-  const glyphOf = chars.map((ch) => all.find((g) => near(g.o, ch.o, 0.05 + ch.size * 0.01) && (g.uni === ch.c.codePointAt(0) || g.font.getName() === ch.font.getName())));
-  if (!glyphOf.some(Boolean)) fail("Ce texte vient d'une image numérisée : il peut être cherché et copié, mais pas modifié sur place.");
-  const used = new Map(); // police → (caractère → glyphe)
+/** Glyphes de la page et, par police, ceux déjà employés : la police d'un PDF est souvent incomplète. */
+function textContext(p) {
+  const all = pageGlyphs(p), used = new Map(); // police → (caractère → glyphe)
   for (const g of all) {
     if (g.uni <= 32 || g.gid < 0) continue;
     if (!used.has(g.font.pointer)) used.set(g.font.pointer, new Map());
     used.get(g.font.pointer).set(g.uni, g.gid);
   }
-  const cache = new Map();
-  let fallback = false;
-  const [ux, uy] = line.dir;
-  // Ligne entière réécrite si ses polices le permettent, sinon seulement à partir du changement.
-  const whole = restyle || chars.slice(0, pre).every((ch, k) => !ch.c.trim() || (glyphOf[k] && reusable(glyphOf[k].font, [glyphOf[k].gid], cache)));
-  const start = whole ? 0 : pre;
-
-  const pick = (ref, refGlyph, c) => {
+  return { all, used, cache: new Map(), fallback: false };
+}
+/** Associe chaque caractère au glyphe réellement dessiné. */
+function glyphsOf(ctx, chars) {
+  const r = chars.map((ch) => ctx.all.find((g) => near(g.o, ch.o, 0.05 + ch.size * 0.01) && (g.uni === ch.c.codePointAt(0) || g.font.getName() === ch.font.getName())));
+  if (!r.some(Boolean)) fail("Ce texte vient d'une image numérisée : il peut être cherché et copié, mais pas modifié sur place.");
+  return r;
+}
+/** Choisit, pour un caractère, la police d'origine si elle le permet, sinon la plus proche. */
+function picker(ctx, { fam, bold, italic }) {
+  const { used, cache } = ctx;
+  return (ref, refGlyph, c) => {
     const uni = c.codePointAt(0);
     if (!fam && bold === undefined && italic === undefined && refGlyph) {
       const gid = used.get(refGlyph.font.pointer)?.get(uni) ?? refGlyph.font.encodeCharacter(uni);
@@ -884,15 +876,83 @@ api.editLine = ({ id, page, index, original, text, size, color, fam, bold, itali
       if (same && (bold !== undefined || italic !== undefined)) same = bestFace(families().get(same.family).faces, B, I);
       const own = same && loadFace(same), gid = own ? own.encodeCharacter(uni) : 0;
       if (gid > 0 && reusable(own, [gid], cache)) return { font: own, gid };
-      if (c.trim()) fallback = true;
+      if (c.trim()) ctx.fallback = true;
       f = stdFont(family(ref.font), B, I);
     }
     let gid = f.encodeCharacter(uni);
     if (gid > 0 && (!fam?.startsWith("sys:") || reusable(f, [gid], cache))) return { font: f, gid };
-    if (c.trim()) fallback = true;
+    if (c.trim()) ctx.fallback = true;
     for (const w of systemFonts()) { gid = w.encodeCharacter(uni); if (gid > 0) return { font: w, gid }; }
     fail(`Le caractère « ${c} » n'est disponible dans aucune police installée.`);
   };
+}
+/** Bandes fines au centre des lettres : les lignes voisines ne sont pas touchées. */
+function centers(chars, glyphOf) {
+  const mid = (q, t) => [(q[0] + q[2]) / 2 * (1 - t) + (q[4] + q[6]) / 2 * t, (q[1] + q[3]) / 2 * (1 - t) + (q[5] + q[7]) / 2 * t];
+  return chars.flatMap((ch, k) => {
+    if (!ch.c.trim() && !glyphOf[k]) return [];
+    const c = mid(ch.quad, 0.55), e = ch.size * 0.02;
+    return [[c[0] - e, c[1] - e, c[0] + e, c[1] - e, c[0] - e, c[1] + e, c[0] + e, c[1] + e]];
+  });
+}
+/**
+ * Efface des lettres. Celles d'un autre texte posé au même endroit disparaîtraient avec elles :
+ * elles sont rendues en résultat, à redessiner telles quelles.
+ */
+function eraseText(p, quads, ctx, lines, gone) {
+  if (!quads.length) return [];
+  // Ligne entière : redessiner quelques lettres seulement couperait les mots pour la recherche.
+  const back = [], left = [];
+  for (const l of lines) {
+    const chars = l.chars.filter((ch) => ch.c.trim() && !gone.has(ch));
+    if (chars.length) left.push({ chars, boxes: chars.map((ch) => quadsBox([ch.quad])) });
+  }
+  for (let k = 0; k < quads.length; k++) {
+    const e = quads[k];
+    for (let i = left.length - 1; i >= 0; i--) {
+      const { chars, boxes } = left[i];
+      if (!boxes.some((r) => e[6] >= r[0] && e[0] <= r[2] && e[7] >= r[1] && e[1] <= r[3])) continue;
+      left.splice(i, 1);
+      for (const ch of chars) {
+        const at = ctx.all.filter((g) => g.gid >= 0 && near(g.o, ch.o, 0.05 + ch.size * 0.01)), g = at.find((g) => g.uni === ch.c.codePointAt(0)) || at.find((g) => g.font.getName() === ch.font.getName());
+        if (!g) continue;
+        const own = reusable(g.font, [g.gid], ctx.cache) ? g : picker(ctx, {})(ch, g, ch.c);
+        back.push({ font: own.font, gid: own.gid, uni: ch.c.codePointAt(0), color: toRgb(ch.color), trm: [...g.trm.slice(0, 4), ch.o[0], ch.o[1]] });
+        quads.push(...centers([ch], [g])); // effacée à coup sûr, donc jamais dessinée deux fois
+      }
+    }
+  }
+  const a = p.createAnnotation("Redact");
+  a.setQuadPoints(quads);
+  a.applyRedaction(0, 0, 0, 0);
+  return back;
+}
+
+/**
+ * Modifie une ligne de texte. Le texte d'origine est réellement retiré du PDF.
+ * La police d'origine est conservée quand elle le permet.
+ */
+api.editLine = ({ id, page, index, original, text, size, color, fam, bold, italic, dx = 0, dy = 0 }) => op(id, "Modification du texte", (d) => {
+  const p = d.loadPage(page);
+  const all = pageLines(p), line = all[index];
+  const before = line?.chars.map((x) => x.c).join("");
+  if (!line || before !== original) fail("La page a changé, sélectionnez à nouveau le texte.");
+  if (line.wmode !== 0) fail("Le texte vertical n'est pas modifiable.");
+  text = text.replace(/[\r\n\t]+/g, " ");
+  const chars = line.chars;
+  const restyle = size || color || fam || bold !== undefined || italic !== undefined || dx || dy;
+
+  const olds = chars.map((x) => x.c), news = [...text];
+  let pre = 0, suf = 0;
+  while (pre < olds.length && pre < news.length && olds[pre] === news[pre]) pre++;
+  while (suf < olds.length - pre && suf < news.length - pre && olds[olds.length - 1 - suf] === news[news.length - 1 - suf]) suf++;
+  if (!restyle && pre === olds.length && pre === news.length) return { fallback: false };
+
+  const ctx = textContext(p), { cache } = ctx, glyphOf = glyphsOf(ctx, chars), pick = picker(ctx, { fam, bold, italic });
+  const [ux, uy] = line.dir;
+  // Ligne entière réécrite si ses polices le permettent, sinon seulement à partir du changement.
+  const whole = restyle || chars.slice(0, pre).every((ch, k) => !ch.c.trim() || (glyphOf[k] && reusable(glyphOf[k].font, [glyphOf[k].gid], cache)));
+  const start = whole ? 0 : pre;
 
   // Position : avance d'origine pour les caractères conservés, sinon métrique de la police.
   const out = [];
@@ -918,41 +978,24 @@ api.editLine = ({ id, page, index, original, text, size, color, fam, bold, itali
     pen += same ? adv(keep) * (sz / ref.size) : g.font.advanceGlyph(g.gid) * hx;
   }
 
-  if (start < chars.length) {
-    // Bande fine au centre des lettres : les lignes voisines ne sont pas touchées.
-    const mid = (q, t) => [(q[0] + q[2]) / 2 * (1 - t) + (q[4] + q[6]) / 2 * t, (q[1] + q[3]) / 2 * (1 - t) + (q[5] + q[7]) / 2 * t];
-    const quads = [];
-    for (let k = start; k < chars.length; k++) {
-      const ch = chars[k];
-      if (!ch.c.trim() && !glyphOf[k]) continue;
-      const c = mid(ch.quad, 0.55), e = ch.size * 0.02;
-      quads.push([c[0] - e, c[1] - e, c[0] + e, c[1] - e, c[0] - e, c[1] + e, c[0] + e, c[1] + e]);
-    }
-    if (quads.length) {
-      const a = p.createAnnotation("Redact");
-      a.setQuadPoints(quads);
-      a.applyRedaction(0, 0, 0, 0);
-    }
-  }
+  out.unshift(...eraseText(p, centers(chars.slice(start), glyphOf.slice(start)), ctx, all, new Set(chars)));
   writeGlyphs(d, d.loadPage(page), out);
-  return { fallback };
+  return { fallback: ctx.fallback };
 });
 
 // ---------------------------------------------------------------- images existantes
 
 function pageImages(page) {
   const out = [];
-  page.toStructuredText("preserve-images").walk({ onImageBlock(bbox) { out.push(bbox); } });
+  page.toStructuredText("preserve-images").walk({ onImageBlock(bbox, trm, image) { out.push(Object.assign([...bbox], { trm, image })); } });
   return out;
 }
 
-api.images = ({ id, page }) => pageImages(entry(id).doc.loadPage(page));
+api.images = ({ id, page }) => pageImages(entry(id).doc.loadPage(page)).map((b) => [...b]);
 
-api.editImage = ({ id, page, index, file }) => op(id, file ? "Remplacement d'image" : "Suppression d'image", (d) => {
-  const p = d.loadPage(page), all = pageImages(p), box = all[index];
-  if (!box) fail("Image introuvable.");
-  const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
-  // Cherche un point propre à cette image pour ne pas effacer ses voisines.
+/** Retire une image de la page sans toucher à ses voisines. */
+function eraseImage(p, all, index) {
+  const box = all[index];
   let pt = null;
   for (let i = 1; i < 20 && !pt; i++) for (let j = 1; j < 20 && !pt; j++) {
     const x = box[0] + ((box[2] - box[0]) * i) / 20, y = box[1] + ((box[3] - box[1]) * j) / 20;
@@ -962,7 +1005,207 @@ api.editImage = ({ id, page, index, file }) => op(id, file ? "Remplacement d'ima
   const a = p.createAnnotation("Redact"), e = 0.2;
   a.setRect([pt[0] - e, pt[1] - e, pt[0] + e, pt[1] + e]);
   a.applyRedaction(0, 1, 0, 1);
-  if (file) stamp(d.loadPage(page), file, null, cx, cy, box[2] - box[0], box[3] - box[1]);
+}
+
+api.editImage = ({ id, page, index, file }) => op(id, file ? "Remplacement d'image" : "Suppression d'image", (d) => {
+  const p = d.loadPage(page), all = pageImages(p), box = all[index];
+  if (!box) fail("Image introuvable.");
+  const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+  eraseImage(p, all, index);
+  if (file) stamp(d, d.loadPage(page), file, null, cx, cy, box[2] - box[0], box[3] - box[1]);
+});
+
+// ---------------------------------------------------------------- blocs de texte
+
+const textOf = (l) => l.chars.map((x) => x.c).join("");
+const flat = (l) => !l.wmode && l.dir[0] > 0.999;
+const mean = (l) => l.chars.reduce((s, x) => s + x.size, 0) / l.chars.length;
+const baseline = (l) => l.chars[0].o[1];
+const median = (v) => [...v].sort((a, b) => a - b)[v.length >> 1];
+const mostly = (l, f) => l.chars.filter((x) => x.c.trim() && f(x.font)).length > l.chars.filter((x) => x.c.trim()).length * 0.8;
+/** Largeur du premier mot : s'il tenait au bout de la ligne précédente, le retour à la ligne était voulu. */
+const firstWord = (l) => { const k = l.chars.findIndex((x) => !x.c.trim()); return l.chars[k < 0 ? l.chars.length - 1 : k - 1].quad[2] - l.bbox[0]; };
+
+/** Fin de ligne coupée dans un mot : trait d'union, ou tiret de césure ajouté par le logiciel d'origine. */
+const GLUED = /\p{L}[-\u2010\u00ad]$/u;
+
+/** Regroupe les lignes en blocs, comme les cadres de texte d'Acrobat. */
+function pageBlocks(p) {
+  const seen = pageGlyphs(p), all = pageLines(p), lines = all.map((l, index) => Object.assign(l, { index })).filter((l) => !l.wmode && !isScan(l, seen));
+  const beside = (l) => lines.filter((o) => o !== l && Math.abs(baseline(o) - baseline(l)) < mean(l) * 0.4 && (o.bbox[0] >= l.bbox[2] || o.bbox[2] <= l.bbox[0])).length;
+  const blocks = [];
+  for (const l of [...lines].sort((a, b) => baseline(a) - baseline(b) || a.bbox[0] - b.bbox[0])) {
+    let best = null;
+    if (flat(l)) for (const b of blocks) {
+      const a = b.lines.at(-1), size = mean(a), gap = baseline(l) - baseline(a), t = size * 0.35;
+      if (!flat(a) || Math.abs(size - mean(l)) > size * 0.12 || gap < size * 0.8 || gap > size * 1.75 || (b.gap && Math.abs(gap - b.gap) > size * 0.12)) continue;
+      if (mostly(a, isBold) !== mostly(l, isBold)) continue;
+      const same = [0, 1, 2].map((k) => { const v = (x) => (k === 1 ? (x[0] + x[2]) / 2 : x[k]); return Math.abs(v(l.bbox) - v(a.bbox)) < t; });
+      const over = Math.min(a.bbox[2], l.bbox[2]) - Math.max(a.bbox[0], l.bbox[0]), wide = Math.min(a.bbox[2] - a.bbox[0], l.bbox[2] - l.bbox[0]);
+      // Un retrait de première ligne ou de puce ne sépare pas un paragraphe.
+      const indent = b.lines.length === 1 && Math.abs(l.bbox[0] - a.bbox[0]) < size * 3 && over > wide * 0.6 && a.bbox[2] - a.bbox[0] > size * 12;
+      if (over <= 0 || !(same.some(Boolean) || indent)) continue;
+      const soft = Math.max(...b.lines.map((x) => x.bbox[2]), l.bbox[2]) - a.bbox[2] < firstWord(l) + size * 0.3;
+      // Cellules d'un tableau : au moins trois colonnes, ou deux avec des lignes espacées. Deux adresses côte à côte restent des blocs.
+      const cols = Math.min(beside(a), beside(l));
+      if (cols && (cols > 1 || gap > size * 1.5) && !(soft && wide > size * 8)) continue;
+      if (!best || gap < best.d) best = { b, d: gap };
+    }
+    if (best) { best.b.gap ??= best.d; best.b.lines.push(l); } else blocks.push({ lines: [l] });
+  }
+  return Object.assign(blocks.map((b) => {
+    const L = b.lines, box = [0, 1, 2, 3].map((k) => Math[k < 2 ? "min" : "max"](...L.map((l) => l.bbox[k]))), size = median(L.map(mean)), t = size * 0.3;
+    const near1 = (k, list) => list.every((l) => Math.abs((k === 1 ? (l.bbox[0] + l.bbox[2]) / 2 : l.bbox[k]) - (k === 1 ? (list[0].bbox[0] + list[0].bbox[2]) / 2 : list[0].bbox[k])) < t);
+    // Bloc étroit (adresse, coordonnées) : ses retours à la ligne sont voulus.
+    const soft = L.map((l, i) => i + 1 < L.length && box[2] - box[0] > size * 14 && box[2] - box[0] - (l.bbox[2] - l.bbox[0]) - (l.bbox[0] - box[0]) * (near1(0, L) ? 0 : 0.5) < firstWord(L[i + 1]) + size * 0.3);
+    const full = L.filter((_, i) => soft[i]);
+    const align = L.length < 2 ? "left" : near1(0, L.slice(1)) ? (full.length > 1 && near1(2, full) ? "justify" : "left") : near1(1, L) ? "center" : near1(2, L) ? "right" : "left";
+    let text = "";
+    L.forEach((l, i) => { const s = textOf(l); text += s + (i + 1 === L.length ? "" : soft[i] ? (GLUED.test(s) ? "" : " ") : "\n"); });
+    return { lines: L, bbox: box, size, align, soft, gap: b.gap || size * 1.2, text, flat: L.every(flat) };
+  }), { all });
+}
+
+api.blocks = ({ id, page }) => pageBlocks(entry(id).doc.loadPage(page)).map((b, index) => {
+  // Style le plus présent : un premier mot en gras ne fait pas un bloc en gras.
+  const seen = new Map(); let c = null;
+  for (const l of b.lines) for (const x of l.chars) if (x.c.trim()) { const k = x.font.getName() + hex(x.color), e = seen.get(k) || { x, n: 0 }; e.n++; seen.set(k, e); }
+  for (const e of seen.values()) if (!c || e.n > c.n) c = e;
+  c = c.x; const name = c.font.getName();
+  return {
+    index, bbox: b.bbox, text: b.text, align: b.align, gap: b.gap, flat: b.flat, size: Math.round(b.size * 10) / 10, color: hex(c.color),
+    lines: b.lines.map((l) => ({ index: l.index, text: textOf(l), bbox: l.bbox })),
+    font: name.replace(/^[A-Z]{6}\+/, ""), base: baseName(name), installed: findByPdfName(name)?.family || null, family: family(c.font), bold: isBold(c.font), italic: isItalic(c.font),
+  };
+});
+
+const MOVED = "La page a changé, sélectionnez à nouveau le texte.";
+/** Déplace ou supprime des lignes et des images, en une seule étape annulable. Le dessin des lettres ne change pas. */
+api.arrange = ({ id, page, lines = [], images = [] }) => op(id, lines.concat(images).every((x) => x.remove) ? "Suppression" : "Déplacement", (d) => {
+  const p = d.loadPage(page), all = pageLines(p), pics = pageImages(p), ctx = textContext(p), out = [], quads = [], draw = [];
+  for (const { index, original, dx = 0, dy = 0, remove } of lines) {
+    const l = all[index]; if (!l || textOf(l) !== original) fail(MOVED);
+    if (l.wmode) fail("Le texte vertical n'est pas modifiable.");
+    const g = glyphsOf(ctx, l.chars), pick = picker(ctx, {});
+    quads.push(...centers(l.chars, g));
+    if (!remove) l.chars.forEach((ch, k) => {
+      if (!ch.c.trim()) return;
+      const o = g[k], q = o && o.gid > 0 && reusable(o.font, [o.gid], ctx.cache) ? o : pick(ch, o || g.find(Boolean), ch.c), s = ch.size, [ux, uy] = l.dir;
+      out.push({ font: q.font, gid: q.gid, uni: ch.c.codePointAt(0), color: toRgb(ch.color), trm: [...(o && q.font === o.font ? o.trm.slice(0, 4) : [s * ux, s * uy, s * uy, -s * ux]), ch.o[0] + dx, ch.o[1] + dy] });
+    });
+  }
+  for (const { index, rect, remove } of images) {
+    const b = pics[index] || fail("Image introuvable."), r = rect && norm(rect);
+    if (!remove) {
+      const fit = Matrix.concat(Matrix.concat(Matrix.translate(-b[0], -b[1]), Matrix.scale((r[2] - r[0]) / (b[2] - b[0]), (r[3] - r[1]) / (b[3] - b[1]))), Matrix.translate(r[0], r[1]));
+      draw.push({ ref: imageRef(d, b.image), trm: Matrix.concat(Matrix.concat([1, 0, 0, -1, 0, 1], b.trm), fit), under: all.some((l) => l.bbox[0] < b[2] && l.bbox[2] > b[0] && l.bbox[1] < b[3] && l.bbox[3] > b[1]) });
+    }
+  }
+  // Les zones cliquables suivent leur texte.
+  const inside = (b, r) => (b[0] + b[2]) / 2 > r[0] && (b[0] + b[2]) / 2 < r[2] && (b[1] + b[3]) / 2 > r[1] && (b[1] + b[3]) / 2 < r[3];
+  for (const k of p.getLinks()) {
+    const b = k.getBounds(); if (lines.some((l) => l.remove && inside(b, all[l.index].bbox))) p.deleteLink(k);
+  }
+  // Écrit dans l'objet lui-même : Link.setBounds de MuPDF y inscrit une position non convertie.
+  const annots = p.getObject().get("Annots"), M = p.getTransform(), I = Matrix.invert(M);
+  if (annots.isArray()) for (let k = 0; k < annots.length; k++) {
+    const o = annots.get(k); if (o.get("Subtype").asName() !== "Link") continue;
+    const at = (n) => o.get("Rect").get(n).asNumber(), b = m.Rect.transform([at(0), at(1), at(2), at(3)], M), mv = lines.find((l) => !l.remove && inside(b, all[l.index].bbox));
+    if (mv) { const x = mv.dx || 0, y = mv.dy || 0; o.put("Rect", m.Rect.transform([b[0] + x, b[1] + y, b[2] + x, b[3] + y], I)); o.delete("QuadPoints"); }
+  }
+  for (const { index } of images) eraseImage(p, pics, index);
+  out.unshift(...eraseText(p, quads, ctx, all, new Set(lines.flatMap((l) => all[l.index].chars))));
+  const q = d.loadPage(page);
+  for (const i of draw) drawImage(d, q, i);
+  writeGlyphs(d, q, out);
+  return { fallback: ctx.fallback };
+});
+
+/** Dessine une image dans le contenu de la page ; sous le texte si elle en portait déjà. */
+function drawImage(doc, page, { ref, trm, under }) {
+  const pobj = page.getObject();
+  let res = pobj.getInheritable("Resources");
+  if (!res.isDictionary()) { pobj.put("Resources", doc.newDictionary()); res = pobj.get("Resources"); }
+  else if (pobj.get("Resources").isNull()) { pobj.put("Resources", res); res = pobj.get("Resources"); }
+  if (!res.get("XObject").isDictionary()) res.put("XObject", doc.newDictionary());
+  const x = res.get("XObject"); let k = 1; while (!x.get(`AtlI${k}`).isNull()) k++;
+  x.put(`AtlI${k}`, ref);
+  appendContent(doc, pobj, `q ${Matrix.concat(trm, Matrix.invert(page.getTransform())).map((v) => +v.toFixed(5)).join(" ")} cm /AtlI${k} Do Q\n`, under);
+}
+
+/**
+ * Réécrit un bloc : texte, largeur, alignement ou style. Les mots se replacent dans le cadre
+ * comme dans un traitement de texte ; chaque lettre conservée garde sa police et sa couleur.
+ */
+api.editBlock = ({ id, page, index, original, text = original, left, width, align, size, color, fam, bold, italic, dy = 0 }) => op(id, "Modification du texte", (d) => {
+  const p = d.loadPage(page), blocks = pageBlocks(p), b = blocks[index];
+  if (!b || b.text !== original) fail(MOVED);
+  if (!b.flat) fail("Ce texte est incliné : il se modifie ligne par ligne.");
+  text = text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").trimEnd();
+  const ctx = textContext(p), pick = picker(ctx, { fam, bold, italic }), L = b.lines, x0 = b.bbox[0], was = b.align, quads = [];
+  align ||= was; left ??= x0; width ??= b.bbox[2] - x0;
+  // Suite de caractères du bloc, avec le glyphe, l'avance d'origine et les retraits de chaque paragraphe.
+  const old = [];
+  let fresh = true;
+  L.forEach((l, i) => {
+    const g = glyphsOf(ctx, l.chars); quads.push(...centers(l.chars, g));
+    l.chars.forEach((ch, k) => {
+      const next = l.chars[k + 1], o = { c: ch.c, ch, g: g[k] || g.find(Boolean), adv: (next ? next.o[0] : ch.quad[2]) - ch.o[0], exact: !!g[k] };
+      if (!k && fresh && was !== "center" && was !== "right") o.indent = [l.bbox[0] - x0, (b.soft[i] ? L[i + 1].bbox[0] : l.bbox[0]) - x0];
+      old.push(o);
+    });
+    fresh = !b.soft[i];
+    const last = old.at(-1);
+    if (b.soft[i] && GLUED.test(textOf(l)) && last.c !== "-") last.cut = true;
+    if (i + 1 < L.length && !(b.soft[i] && GLUED.test(textOf(l)))) old.push({ c: b.soft[i] ? " " : "\n", ch: last.ch, g: last.g });
+  });
+  const news = [...text], n = news.length, m0 = old.length;
+  let pre = 0, suf = 0;
+  while (pre < m0 && pre < n && old[pre].c === news[pre]) pre++;
+  while (suf < m0 - pre && suf < n - pre && old[m0 - 1 - suf].c === news[n - 1 - suf]) suf++;
+  const items = news.map((c, k) => {
+    const keep = k < pre ? old[k] : k >= n - suf ? old[m0 - (n - k)] : null, ref = keep || old[Math.max(0, Math.min(pre ? pre - 1 : 0, m0 - 1))];
+    if (c === "\n") return { c, ch: ref.ch };
+    const sz = size || ref.ch.size, ratio = sz / ref.ch.size;
+    const own = keep?.exact && !fam && bold === undefined && italic === undefined && keep.g.gid > 0 && reusable(keep.g.font, [keep.g.gid], ctx.cache);
+    const f = own ? keep.g : pick(ref.ch, ref.g, c), mt = f.font === ref.g.font ? ref.g.trm.slice(0, 4).map((v) => v * ratio) : [sz, 0, 0, -sz];
+    const natural = f.font.advanceGlyph(f.gid) * Math.hypot(mt[0], mt[1]), space = !c.trim();
+    // Dans un texte justifié, les espaces étirées reprennent leur largeur normale.
+    const adv = keep?.adv != null && (f.font === ref.g.font || space) && !(space && was === "justify" && keep.adv * ratio < sz * 1.2) ? keep.adv * ratio : natural || sz * 0.25;
+    return { c, space, adv, font: f.font, gid: f.gid, mt, sz, color: color ? rgb(color) : toRgb(ref.ch.color), cut: keep?.cut, indent: keep?.indent?.map((v) => v * ratio) };
+  });
+  // Mise en lignes.
+  const rows = [], limit = width + Math.max(0.6, width * 0.004), wide = (r) => r.reduce((s, x) => s + (x.cut ? 0 : x.adv), 0);
+  // Un tiret de césure ne reste qu'en fin de ligne.
+  const strip = (r) => { while (r.length && r.at(-1).space) r.pop(); return r.filter((x, i) => !x.cut || i === r.length - 1).map((x) => (x.cut ? { ...x, cut: false } : x)); };
+  for (let k = 0; k <= n;) {
+    const end = items.findIndex((x, i) => i >= k && x.c === "\n"), stop = end < 0 ? n : end, par = items.slice(k, stop), [i1, i2] = par[0]?.indent || [0, 0];
+    let row = [], used = 0, lead = i1, cut = 0;
+    const push = (r, more) => { rows.push({ row: strip(r), lead, soft: more }); lead = i2; };
+    for (let j = 0; j < par.length; j++) {
+      const x = par[j];
+      row.push(x); if (!x.cut) used += x.adv;
+      if (x.space || (x.cut && used + x.adv <= limit - lead) || (x.c === "-" && used <= limit - lead && row.length > 2 && !row.at(-2).space)) cut = row.length;
+      if (!x.space && used > limit - lead && row.length > 1) {
+        const at = cut && cut < row.length ? cut : row.length - 1, rest = row.slice(at);
+        push(row.slice(0, at), true); row = rest; used = wide(row); cut = 0;
+      }
+    }
+    push(row, false);
+    k = stop + 1;
+    if (end < 0) break;
+  }
+  const out = [], gap = size ? b.gap * (size / b.size) : b.gap, y0 = baseline(L[0]);
+  rows.forEach(({ row, lead, soft }, i) => {
+    if (align === "center" || align === "right") lead = 0;
+    const free = width - lead - wide(row), gaps = row.filter((x) => x.space).length, more = align === "justify" && soft && gaps ? free / gaps : 0;
+    let x = left + lead + (align === "center" ? free / 2 : align === "right" ? free : 0);
+    const y = (!size && i < L.length ? baseline(L[i]) : !size && rows.length > L.length && i >= L.length ? baseline(L.at(-1)) + gap * (i - L.length + 1) : y0 + gap * i) + dy;
+    for (const g of row) { if (!g.space) out.push({ font: g.font, gid: g.gid, uni: g.c.codePointAt(0), color: g.color, trm: [...g.mt, x, y] }); x += g.adv + (g.space ? more : 0); }
+  });
+  out.unshift(...eraseText(p, quads, ctx, blocks.all, new Set(L.flatMap((l) => l.chars))));
+  writeGlyphs(d, d.loadPage(page), out);
+  return { fallback: ctx.fallback, rows: rows.length };
 });
 
 // ---------------------------------------------------------------- annotations
@@ -1024,7 +1267,7 @@ function drawFreeText(d, page, a, st) {
 
 const FT_FONT = { Helvetica: "Helv", Times: "TiRo", Courier: "Cour" };
 
-function stamp(page, file, data, cx, cy, maxW, maxH) {
+function stamp(doc, page, file, data, cx, cy, maxW, maxH) {
   let img;
   try { img = readImage(file, data); } catch { fail("Image illisible."); }
   const k = Math.min(maxW / img.getWidth(), maxH / img.getHeight());
@@ -1032,6 +1275,8 @@ function stamp(page, file, data, cx, cy, maxW, maxH) {
   const a = page.createAnnotation("Stamp");
   a.setRect([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
   a.setStampImage(img);
+  const xo = a.getObject().get("AP").get("N").get("Resources").get("XObject");
+  if (xo.isDictionary()) { const dead = []; xo.forEach((v, k) => { if (!v.isStream()) dead.push(k); }); for (const k of dead) xo.put(k, imageRef(doc, img)); }
   a.setRect([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
   a.update();
   return a;
@@ -1043,7 +1288,7 @@ api.addAnnot = ({ id, page, type, rect, quads, line, ink, text, color = "#d92d20
   const p = d.loadPage(page);
   if (type === "Stamp") {
     const r = norm(rect);
-    stamp(p, file, data, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, r[2] - r[0], r[3] - r[1]);
+    stamp(d, p, file, data, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, r[2] - r[0], r[3] - r[1]);
     return p.getAnnotations().length - 1;
   }
   const a = p.createAnnotation(type);
