@@ -1,4 +1,4 @@
 Pages : une corbeille et des boutons de rotation apparaissent directement sur chaque vignette, la touche Suppr supprime la page choisie, et un message permet d'annuler aussitôt. Clic droit sur une page : supprimer, pivoter, insérer, dupliquer, extraire, déplacer, imprimer. « Organiser les pages » les montre toutes en grand.
 Modifier : le texte se prend par bloc entier. Glissez-le pour le déplacer (avec repères d'alignement), double-cliquez pour le réécrire, tirez son bord droit pour changer sa largeur. Alignement à gauche, centré, à droite ou justifié ; placement sur la page ; alignement et répartition de plusieurs blocs entre eux.
 Images : elles se déplacent et se redimensionnent à la souris.
-Correction : une image ajoutée, annulée puis ajoutée à nouveau restait invisible.
+Correction : une image ajoutée, annulée puis ajoutée à nouveau restait invisible. Composants mis à jour : node-forge 1.6.0.
